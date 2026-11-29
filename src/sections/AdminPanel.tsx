@@ -6,13 +6,14 @@ import { t } from "@/i18n";
 import { pushAppNotification } from "@/sections/SettingsScreen";
 import BalanceScreen from "@/sections/BalanceScreen";
 import ReportesScreen from "@/sections/ReportesScreen";
+import TicketsScreen from "@/sections/TicketsScreen";
 import {
   Ticket, Users, Plus, ArrowLeft, Trash2,
   Settings, Trophy, Ban, BarChart3, ChevronRight, X, DollarSign, Wallet, Percent,
-  ChevronLeft, UserPlus, Pencil, Shield, Lock, Check, Smartphone
+  ChevronLeft, UserPlus, Pencil, Shield, Lock, Check, Smartphone, Search
 } from "lucide-react";
 
-type AdminSection = "menu" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos";
+type AdminSection = "menu" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
 
 interface AdminPanelProps {
   user: SessionUser;
@@ -26,6 +27,7 @@ const MENU_ITEMS = [
   { id: "ganadores" as AdminSection, labelKey: "admin_menu_ganadores", descKey: "admin_menu_ganadores_desc", icon: Trophy, roles: ["admin", "supervisor", "collector"] },
   { id: "anular" as AdminSection, labelKey: "admin_menu_anular", descKey: "admin_menu_anular_desc", icon: Ban, roles: ["admin", "supervisor"] },
   { id: "reportes" as AdminSection, labelKey: "admin_menu_reportes", descKey: "admin_menu_reportes_desc", icon: BarChart3, roles: ["admin", "supervisor", "collector"] },
+  { id: "monitoreo" as AdminSection, labelKey: "admin_menu_monitoreo", descKey: "admin_menu_monitoreo_desc", icon: Search, roles: ["admin", "supervisor"] },
   { id: "limites" as AdminSection, labelKey: "admin_menu_limites", descKey: "admin_menu_limites_desc", icon: Ban, roles: ["admin"] },
   { id: "config" as AdminSection, labelKey: "admin_menu_config", descKey: "admin_menu_config_desc", icon: Settings, roles: ["admin"] },
   { id: "dispositivos" as AdminSection, labelKey: "admin_menu_devices", descKey: "admin_menu_devices_desc", icon: Smartphone, roles: ["admin"] },
@@ -56,6 +58,7 @@ export default function AdminPanel({ user }: AdminPanelProps) {
           {section === "ganadores" && (canAccess("ganadores") ? <GanadoresSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "anular" && (canAccess("anular") ? <AnularSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "reportes" && (canAccess("reportes") ? <ReportesGrupoSection user={user} /> : <AccessDenied lang={lang} />)}
+          {section === "monitoreo" && (canAccess("monitoreo") ? <MonitoreoJugadasSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "limites" && (canAccess("limites") ? <LimitesSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "config" && (canAccess("config") ? <ConfigSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "dispositivos" && (canAccess("dispositivos") ? <DispositivosSection user={user} /> : <AccessDenied lang={lang} />)}
@@ -482,7 +485,7 @@ function UsuariosSection({ user }: { user: SessionUser }) {
   const [search, setSearch] = useState("");
   const [viewUser, setViewUser] = useState<any>(null);
   const [monitorBalanceUser, setMonitorBalanceUser] = useState<any>(null);
-  const [monitorTab, setMonitorTab] = useState<"balance" | "ventas">("balance");
+  const [monitorTab, setMonitorTab] = useState<"balance" | "ventas" | "tickets">("balance");
   const [editUser, setEditUser] = useState<any>(null);
   const [editData, setEditData] = useState({ name: "", username: "", password: "", phone: "", role: "user", groupId: "", credit: "5000", commission: "10", active: true });
   const [creditModal, setCreditModal] = useState<any>(null);
@@ -670,6 +673,17 @@ function UsuariosSection({ user }: { user: SessionUser }) {
               >
                 Ventas
               </button>
+              <button
+                type="button"
+                onClick={() => setMonitorTab("tickets")}
+                className={`flex-1 py-2 rounded-lg text-xs font-bold ${
+                  monitorTab === "tickets"
+                    ? "bg-[var(--bv-primary)] text-white"
+                    : "bg-gray-100 text-gray-600"
+                }`}
+              >
+                Tickets
+              </button>
             </div>
           </div>
           <div className="flex-1 overflow-hidden">
@@ -685,7 +699,7 @@ function UsuariosSection({ user }: { user: SessionUser }) {
                   language: user.language,
                 }}
               />
-            ) : (
+            ) : monitorTab === "ventas" ? (
               <ReportesScreen
                 user={user}
                 viewUser={{
@@ -694,6 +708,8 @@ function UsuariosSection({ user }: { user: SessionUser }) {
                   bankNumber: monitorBalanceUser.bankNumber,
                 }}
               />
+            ) : (
+              <TicketsScreen user={user} viewUserId={monitorBalanceUser.id} />
             )}
           </div>
         </div>
@@ -1189,6 +1205,137 @@ function ReportesGrupoSection({ user }: { user: any }) {
                 {t(lang, "rg_confirm")}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MonitoreoJugadasSection({ user }: { user: SessionUser }) {
+  const lang = user.language || "es";
+  const today = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  })();
+  const [fromDate, setFromDate] = useState(today);
+  const [toDate, setToDate] = useState(today);
+  const [filterGroupId, setFilterGroupId] = useState("");
+  const [filterUserId, setFilterUserId] = useState("");
+  const [filterPlayType, setFilterPlayType] = useState("");
+  const [searchJugada, setSearchJugada] = useState("");
+
+  const isAdmin = user.role === "admin";
+  const groupQuery = trpc.group.list.useQuery(undefined, { enabled: isAdmin });
+  const userQuery = trpc.lotteryUser.list.useQuery();
+  const groups = groupQuery.data || [];
+  const allUsers = (userQuery.data || []).filter((u: any) => u.role === "user");
+
+  const scopedUsers = filterGroupId
+    ? allUsers.filter((u: any) => String(u.groupId) === filterGroupId)
+    : allUsers;
+
+  const statsQuery = trpc.report.playMonitoring.useQuery({
+    from: fromDate || undefined,
+    to: toDate || undefined,
+    groupId: filterGroupId ? Number(filterGroupId) : undefined,
+    userId: filterUserId ? Number(filterUserId) : undefined,
+    playType: filterPlayType || undefined,
+  });
+
+  const rows = (statsQuery.data?.rows || []).filter((r: any) => {
+    if (!searchJugada) return true;
+    return String(r.jugada).toLowerCase().includes(searchJugada.toLowerCase());
+  });
+
+  const typeLabels: Record<string, string> = {
+    directo: "Directo",
+    pale: "Palé",
+    terna: "Tres cifras",
+    cuatrena: "Cuatro cifras",
+    tripleta: "Tripleta",
+  };
+
+  return (
+    <div className="px-4 py-4 space-y-3">
+      <p className="text-xs text-gray-500">
+        Monitoreo de todas las jugadas vendidas (directo, palé, tres cifras, cuatro cifras y tripletas). Filtra por fecha, grupo o vendedor.
+      </p>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="text-[10px] font-medium text-gray-600 mb-1 block">Desde</label>
+          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm" />
+        </div>
+        <div>
+          <label className="text-[10px] font-medium text-gray-600 mb-1 block">Hasta</label>
+          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm" />
+        </div>
+      </div>
+
+      {isAdmin && (
+        <div>
+          <label className="text-[10px] font-medium text-gray-600 mb-1 block">Grupo</label>
+          <select value={filterGroupId} onChange={(e) => { setFilterGroupId(e.target.value); setFilterUserId(""); }} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm">
+            <option value="">Todo el sistema</option>
+            {groups.map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        </div>
+      )}
+
+      <div>
+        <label className="text-[10px] font-medium text-gray-600 mb-1 block">Vendedor</label>
+        <select value={filterUserId} onChange={(e) => setFilterUserId(e.target.value)} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm">
+          <option value="">Todos los vendedores</option>
+          {scopedUsers.map((u: any) => <option key={u.id} value={u.id}>{u.name} ({u.bankNumber})</option>)}
+        </select>
+      </div>
+
+      <div>
+        <label className="text-[10px] font-medium text-gray-600 mb-1 block">Tipo de jugada</label>
+        <select value={filterPlayType} onChange={(e) => setFilterPlayType(e.target.value)} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm">
+          <option value="">Todos los tipos</option>
+          <option value="directo">Directo</option>
+          <option value="pale">Palé</option>
+          <option value="terna">Tres cifras</option>
+          <option value="cuatrena">Cuatro cifras</option>
+          <option value="tripleta">Tripleta</option>
+        </select>
+      </div>
+
+      <input
+        value={searchJugada}
+        onChange={(e) => setSearchJugada(e.target.value)}
+        placeholder="Buscar número / jugada..."
+        className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm"
+      />
+
+      <div className="flex gap-3 text-xs text-gray-600">
+        <span className="bg-gray-50 px-2 py-1 rounded">Jugadas: <b>{statsQuery.data?.totalPlays ?? 0}</b></span>
+        <span className="bg-gray-50 px-2 py-1 rounded">Total: <b>${formatMoney(statsQuery.data?.totalAmount ?? 0)}</b></span>
+      </div>
+
+      {statsQuery.isLoading ? (
+        <p className="text-center text-sm text-gray-400 py-6">Cargando...</p>
+      ) : rows.length === 0 ? (
+        <p className="text-center text-sm text-gray-400 py-6">No hay jugadas en el rango seleccionado.</p>
+      ) : (
+        <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+          <div className="grid grid-cols-12 gap-1 px-3 py-2 bg-gray-50 text-[10px] font-bold text-gray-500 uppercase">
+            <div className="col-span-4">Jugada</div>
+            <div className="col-span-3">Tipo</div>
+            <div className="col-span-2 text-right">Veces</div>
+            <div className="col-span-3 text-right">Total</div>
+          </div>
+          <div className="max-h-[55vh] overflow-y-auto custom-scrollbar divide-y divide-gray-50">
+            {rows.map((r: any, idx: number) => (
+              <div key={`${r.jugada}-${r.tipo}-${idx}`} className="grid grid-cols-12 gap-1 px-3 py-2 text-sm items-center">
+                <div className="col-span-4 font-mono font-bold text-gray-900 truncate">{r.jugada}</div>
+                <div className="col-span-3 text-xs text-gray-600">{typeLabels[r.tipo] || r.tipo}</div>
+                <div className="col-span-2 text-right text-gray-700">{r.veces}</div>
+                <div className="col-span-3 text-right font-semibold text-[var(--bv-primary-dark)]">${formatMoney(r.total)}</div>
+              </div>
+            ))}
           </div>
         </div>
       )}

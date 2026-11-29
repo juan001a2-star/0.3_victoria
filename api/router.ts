@@ -9,7 +9,6 @@ import { prizeRouter } from "./prize-router";
 import { syncRouter } from "./sync-router";
 import { configRouter } from "./config-router";
 import { resultsRouter } from "./results-router";
-import { notificationRouter } from "./notification-router";
 import { createRouter, publicQuery } from "./middleware";
 
 export const appRouter = createRouter({
@@ -25,7 +24,6 @@ export const appRouter = createRouter({
   sync: syncRouter,
   config: configRouter,
   results: resultsRouter,
-  notification: notificationRouter,
 });
 
 export type AppRouter = typeof appRouter;

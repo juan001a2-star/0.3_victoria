@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createRouter, managerLotteryQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { tickets, plays, lotteryUsers, groups, lotteries } from "@db/schema";
-import { eq, desc, and, gte, lte, ne, sql } from "drizzle-orm";
+import { eq, desc, and, gte, lte, inArray, sql } from "drizzle-orm";
 
 export const reportRouter = createRouter({
   // Dashboard summary
@@ -78,147 +78,128 @@ export const reportRouter = createRouter({
     }),
 
   /**
-   * Monitoreo / Contabilidad
-   * Totales por tipo de jugada + detalle por número/combinación
-   * Filtros: rango de fechas y opcionalmente vendedor
+   * Monitoreo de jugadas: agrega por número + tipo (directo, pale, terna, cuatrena, tripleta).
+   * Filtros: userId, groupId, rango de fechas (from/to YYYY-MM-DD).
+   * Admin ve todo; supervisor queda limitado a su grupo vía middleware + filtro.
    */
-  monitoring: managerLotteryQuery
-    .input(z.object({
-      fromDate: z.string(), // YYYY-MM-DD
-      toDate: z.string(),
-      userId: z.number().optional(), // filtrar por vendedor
-    }))
-    .query(async ({ input }) => {
+  playMonitoring: managerLotteryQuery
+    .input(
+      z.object({
+        userId: z.number().optional(),
+        groupId: z.number().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        playType: z.string().optional(),
+      }).optional()
+    )
+    .query(async ({ input, ctx }) => {
       const db = getDb();
-      const from = new Date(input.fromDate + "T00:00:00");
-      const to = new Date(input.toDate + "T23:59:59.999");
+      const actor = ctx.lotteryUser!;
+      const from = input?.from;
+      const to = input?.to;
+      const filterUserId = input?.userId;
+      const filterGroupId = input?.groupId;
+      const filterPlayType = input?.playType;
 
-      // Tickets no anulados en el rango
-      let ticketRows = await db.select().from(tickets);
-      ticketRows = ticketRows.filter((t) => {
-        if (t.status === "cancelled") return false;
-        const d = new Date(t.createdAt);
-        if (d < from || d > to) return false;
-        if (input.userId != null && t.userId !== input.userId) return false;
-        return true;
-      });
+      // Resolver usuarios en alcance
+      let allowedUserIds: number[] | null = null; // null = todos (solo admin)
 
-      const ticketIds = ticketRows.map((t) => t.id);
-      const totalTickets = ticketRows.length;
-      const totalSales = ticketRows.reduce((s, t) => s + Number(t.total || 0), 0);
-      const totalPrizes = ticketRows.reduce((s, t) => s + Number(t.prizeAmount || 0), 0);
-      // Comisión aproximada (promedio de los tickets)
-      const totalCommission = ticketRows.reduce((s, t) => {
-        const total = Number(t.total || 0);
-        const commissionPct = Number(t.commission || 10) / 100;
-        return s + total * commissionPct;
-      }, 0);
-
-      if (ticketIds.length === 0) {
-        return {
-          summary: {
-            totalSales: "0.00",
-            totalTickets: 0,
-            totalCommission: "0.00",
-            totalPrizes: "0.00",
-          },
-          byType: [] as { type: string; count: number; amount: string }[],
-          byNumber: [] as { type: string; number: string; count: number; amount: string }[],
-          tickets: [] as {
-            code: string;
-            sellerName: string;
-            sellerId: number;
-            jugadas: string;
-            amount: string;
-            createdAt: string;
-          }[],
-        };
+      if (actor.role === "supervisor" || actor.role === "collector") {
+        if (!actor.groupId) return { rows: [], totalPlays: 0, totalAmount: "0.00" };
+        const members = await db
+          .select({ id: lotteryUsers.id })
+          .from(lotteryUsers)
+          .where(eq(lotteryUsers.groupId, actor.groupId));
+        allowedUserIds = members.map((m) => m.id);
       }
 
-      const allPlays = await db.select().from(plays);
-      const relevantPlays = allPlays.filter((p) => ticketIds.includes(p.ticketId));
-
-      // Mapa de usuarios para nombres de vendedores
-      const allUsers = await db.select().from(lotteryUsers);
-      const userMap = new Map(allUsers.map((u) => [u.id, u.name]));
-
-      // Agregar por tipo
-      const typeMap = new Map<string, { count: number; amount: number }>();
-      // Agregar por tipo+número
-      const numberMap = new Map<string, { type: string; number: string; count: number; amount: number }>();
-      // Plays por ticket
-      const playsByTicket = new Map<number, { number: string; type: string; amount: number }[]>();
-
-      for (const p of relevantPlays) {
-        const type = p.type || "directo";
-        const num = p.number || "";
-        const amt = Number(p.amount || 0);
-
-        const tEntry = typeMap.get(type) || { count: 0, amount: 0 };
-        tEntry.count += 1;
-        tEntry.amount += amt;
-        typeMap.set(type, tEntry);
-
-        const key = `${type}|${num}`;
-        const nEntry = numberMap.get(key) || { type, number: num, count: 0, amount: 0 };
-        nEntry.count += 1;
-        nEntry.amount += amt;
-        numberMap.set(key, nEntry);
-
-        const list = playsByTicket.get(p.ticketId) || [];
-        list.push({ number: num, type, amount: amt });
-        playsByTicket.set(p.ticketId, list);
+      if (filterGroupId) {
+        const members = await db
+          .select({ id: lotteryUsers.id })
+          .from(lotteryUsers)
+          .where(eq(lotteryUsers.groupId, filterGroupId));
+        const groupIds = members.map((m) => m.id);
+        if (allowedUserIds) {
+          allowedUserIds = allowedUserIds.filter((id) => groupIds.includes(id));
+        } else {
+          allowedUserIds = groupIds;
+        }
       }
 
-      const TYPE_SHORT: Record<string, string> = {
-        directo: "directo",
-        pale: "pales",
-        tripleta: "tripleta",
-        terna: "cifras",
-        cuatrena: "cifras",
-        tres_cifras: "cifras",
-        cuatro_cifras: "cifras",
-      };
+      if (filterUserId) {
+        if (allowedUserIds && !allowedUserIds.includes(filterUserId)) {
+          return { rows: [], totalPlays: 0, totalAmount: "0.00" };
+        }
+        allowedUserIds = [filterUserId];
+      }
 
-      // Lista de tickets con vendedor, código, jugadas y monto
-      const ticketList = ticketRows
-        .map((t) => {
-          const playsList = playsByTicket.get(t.id) || [];
-          const jugadas =
-            playsList.length === 0
-              ? "—"
-              : playsList
-                  .map((pl) => `${pl.number} (${TYPE_SHORT[pl.type] || pl.type})`)
-                  .join(", ");
-          return {
-            code: t.code,
-            sellerName: userMap.get(t.userId) || `Usuario #${t.userId}`,
-            sellerId: t.userId,
-            jugadas,
-            amount: Number(t.total || 0).toFixed(2),
-            createdAt: t.createdAt ? new Date(t.createdAt).toISOString() : "",
-          };
+      // Tickets no cancelados en rango de fechas
+      const ticketConditions = [sql`${tickets.status} != 'cancelled'`];
+      if (allowedUserIds) {
+        if (allowedUserIds.length === 0) return { rows: [], totalPlays: 0, totalAmount: "0.00" };
+        ticketConditions.push(inArray(tickets.userId, allowedUserIds));
+      }
+      if (from) {
+        ticketConditions.push(gte(tickets.createdAt, new Date(from + "T00:00:00")));
+      }
+      if (to) {
+        ticketConditions.push(lte(tickets.createdAt, new Date(to + "T23:59:59.999")));
+      }
+
+      const scopedTickets = await db
+        .select({ id: tickets.id })
+        .from(tickets)
+        .where(and(...ticketConditions));
+
+      if (scopedTickets.length === 0) {
+        return { rows: [], totalPlays: 0, totalAmount: "0.00" };
+      }
+
+      const ticketIds = scopedTickets.map((t) => t.id);
+
+      // Plays de esos tickets
+      const playConditions = [inArray(plays.ticketId, ticketIds)];
+      if (filterPlayType) {
+        playConditions.push(eq(plays.type, filterPlayType));
+      }
+
+      const playRows = await db
+        .select({
+          number: plays.number,
+          type: plays.type,
+          amount: plays.amount,
         })
-        .sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+        .from(plays)
+        .where(and(...playConditions));
 
-      const byType = Array.from(typeMap.entries())
-        .map(([type, v]) => ({ type, count: v.count, amount: v.amount.toFixed(2) }))
-        .sort((a, b) => b.count - a.count);
+      // Agregar en memoria: key = number|type
+      const map = new Map<string, { number: string; type: string; times: number; total: number }>();
+      for (const p of playRows) {
+        const num = String(p.number || "").trim();
+        const typ = String(p.type || "directo").toLowerCase();
+        const key = `${num}|${typ}`;
+        const amount = Number(p.amount) || 0;
+        const existing = map.get(key);
+        if (existing) {
+          existing.times += 1;
+          existing.total += amount;
+        } else {
+          map.set(key, { number: num, type: typ, times: 1, total: amount });
+        }
+      }
 
-      const byNumber = Array.from(numberMap.values())
-        .map((v) => ({ type: v.type, number: v.number, count: v.count, amount: v.amount.toFixed(2) }))
-        .sort((a, b) => b.count - a.count || a.number.localeCompare(b.number));
+      const rows = Array.from(map.values())
+        .sort((a, b) => b.total - a.total || b.times - a.times)
+        .map((r) => ({
+          jugada: r.number,
+          tipo: r.type,
+          veces: r.times,
+          total: r.total.toFixed(2),
+        }));
 
-      return {
-        summary: {
-          totalSales: totalSales.toFixed(2),
-          totalTickets,
-          totalCommission: totalCommission.toFixed(2),
-          totalPrizes: totalPrizes.toFixed(2),
-        },
-        byType,
-        byNumber,
-        tickets: ticketList,
-      };
+      const totalPlays = playRows.length;
+      const totalAmount = playRows.reduce((s, p) => s + (Number(p.amount) || 0), 0).toFixed(2);
+
+      return { rows, totalPlays, totalAmount };
     }),
 });

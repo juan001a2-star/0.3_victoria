@@ -1,6 +1,6 @@
 CATALOGO DE LOTERIAS ACTUALIZADO - VICTORIA V50
 
-- 27 loterias activas con los nombres de la lista acordada.
+- 29 loterias activas con los nombres de la lista acordada.
 - Apertura: 06:00 para todas.
 - Cierre: 30 minutos antes de drawTime.
 - Horarios repetidos de lunes a domingo en la configuracion schedule.
@@ -15,3 +15,7 @@ ZONAS HORARIAS AUTOMATICAS
 - Todas las demas loterias: America/Cayenne (UTC-3, sin cambio estacional).
 - La comprobacion de apertura/cierre en pantalla de venta, consulta de tickets y servidor usa la zona horaria propia de cada loteria.
 - El servidor vuelve a validar el horario antes de aceptar un ticket; no depende solamente del reloj del telefono.
+
+- New York Dia: draw 14:30 / close 14:00 — zona America/New_York
+- New York Noche: draw 22:30 / close 22:00 — zona America/New_York
+

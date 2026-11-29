@@ -64,6 +64,7 @@ async function syncAndSeed() {
     ["Haití 19:30", "19:30", "19:00"], ["Loteka Día", "12:30", "12:00"],
     ["Loteka Noche", "19:00", "18:30"], ["King Día", "11:30", "11:00"],
     ["King Noche", "18:30", "18:00"],
+    ["New York Dia", "14:30", "14:00"], ["New York Noche", "22:30", "22:00"],
   ] as const;
   const existingLotteries = await db.select().from(lotteries);
   const desiredNames = new Set(desiredLotteries.map(([name]) => name));

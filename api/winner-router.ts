@@ -4,7 +4,6 @@ import { getDb } from "./queries/connection";
 import { winners, tickets, plays, lotteryUsers, prizes, creditAdjustments } from "@db/schema";
 import { eq, desc, and, gte, lt, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { createNotificationForUsers } from "./notification-router";
 
 // drawDate llega como "YYYYMMDD". Convierte a rango [inicio del dia, inicio del dia siguiente)
 // para poder filtrar los tickets creados exactamente ese dia.
@@ -308,30 +307,6 @@ export const winnerRouter = createRouter({
             totalPrize: ticketPrize,
             details,
           });
-        }
-      }
-
-      // Notificaciones: vendedor del ticket + supervisores/admins
-      if (winningResults.length > 0) {
-        try {
-          const allUsers = await db.select({ id: lotteryUsers.id, role: lotteryUsers.role }).from(lotteryUsers);
-          const managerIds = allUsers
-            .filter((u) => u.role === "admin" || u.role === "supervisor")
-            .map((u) => u.id);
-
-          for (const w of winningResults) {
-            const recipientIds = Array.from(new Set([w.userId, ...managerIds]));
-            await createNotificationForUsers({
-              userIds: recipientIds,
-              ticketId: w.ticketId,
-              type: "ticket_ganador",
-              title: `¡Ticket ganador ${w.ticketCode}!`,
-              message: `Premio: $${w.totalPrize.toFixed(2)}. ${w.details.slice(0, 3).join(" · ")}`,
-              dataExtra: JSON.stringify({ prize: w.totalPrize, details: w.details }),
-            });
-          }
-        } catch (err) {
-          console.warn("No se pudieron crear notificaciones de ganadores:", err);
         }
       }
 

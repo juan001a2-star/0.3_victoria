@@ -230,22 +230,13 @@ export const ticketRouter = createRouter({
     }),
 
   annul: lotteryAuthedQuery
-    .input(z.object({
-      id: z.number(),
-      annulledBy: z.number(),
-      reason: z.string().min(3, "El motivo de anulación es obligatorio (mínimo 3 caracteres)"),
-    }))
+    .input(z.object({ id: z.number(), annulledBy: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
       const rows = await db.select().from(tickets).where(eq(tickets.id, input.id));
       const ticket = rows[0];
       if (!ticket) throw new TRPCError({ code: "NOT_FOUND", message: "Ticket no encontrado." });
       if (ticket.status !== "active") throw new TRPCError({ code: "BAD_REQUEST", message: "El ticket ya no está activo." });
-
-      const reason = (input.reason || "").trim();
-      if (reason.length < 3) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "El motivo de anulación es obligatorio." });
-      }
 
       const isManager = ["admin", "supervisor"].includes(ctx.lotteryUser!.role);
       if (isManager) {
@@ -268,12 +259,7 @@ export const ticketRouter = createRouter({
       }
 
       await db.transaction(async tx => {
-        await tx.update(tickets).set({
-          status: "cancelled",
-          annulledBy: ctx.lotteryUser!.id,
-          annulledAt: new Date(),
-          annulReason: reason,
-        }).where(eq(tickets.id, input.id));
+        await tx.update(tickets).set({ status: "cancelled", annulledBy: ctx.lotteryUser!.id, annulledAt: new Date() }).where(eq(tickets.id, input.id));
         const sellerRows = await tx.select().from(lotteryUsers).where(eq(lotteryUsers.id, ticket.userId));
         if (sellerRows[0]) {
           const restored = Number(sellerRows[0].credit) + Number(ticket.netDeduction);

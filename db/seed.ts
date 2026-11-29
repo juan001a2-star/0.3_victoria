@@ -73,6 +73,8 @@ async function seed() {
       ["Loteka Noche", "19:00", "18:30"],
       ["King Día", "11:30", "11:00"],
       ["King Noche", "18:30", "18:00"],
+      ["New York Dia", "14:30", "14:00"],
+      ["New York Noche", "22:30", "22:00"],
     ] as const;
 
     const existingLotteries = await db.select().from(lotteries);

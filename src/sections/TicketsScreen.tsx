@@ -11,6 +11,8 @@ import { t } from "@/i18n";
 interface TicketsScreenProps {
   user: SessionUser;
   onGoVender?: () => void;
+  /** Si se pasa, fuerza el filtro a este vendedor (modo monitor admin/supervisor). */
+  viewUserId?: number;
 }
 
 const ANNUL_WINDOW_MS = 5 * 60 * 1000;
@@ -55,7 +57,7 @@ function inDateRange(value: any, from: string, to: string): boolean {
   return t >= fromMs && t < toMs;
 }
 
-export default function TicketsScreen({ user, onGoVender }: TicketsScreenProps) {
+export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsScreenProps) {
   const lang = user.language || "es";
   const today = todayStr();
   const [search, setSearch] = useState("");
@@ -63,7 +65,7 @@ export default function TicketsScreen({ user, onGoVender }: TicketsScreenProps) 
   const ticketsOpenPref = (() => {
     try { return localStorage.getItem("bv_tickets_filter") || "open"; } catch { return "open"; }
   })();
-  const [filterUser, setFilterUser] = useState("");
+  const [filterUser, setFilterUser] = useState(viewUserId ? String(viewUserId) : "");
   // Por defecto solo tickets del día actual
   const [fromDate, setFromDate] = useState(today);
   const [toDate, setToDate] = useState(today);
@@ -134,14 +136,6 @@ export default function TicketsScreen({ user, onGoVender }: TicketsScreenProps) 
       if (!confirm("Anular este ticket?")) return;
     }
 
-    // Motivo de anulación obligatorio (módulo Contabilidad / Monitoreo)
-    const reason = (prompt("Motivo de anulación (obligatorio):") || "").trim();
-    if (reason.length < 3) {
-      setMsg("Debe indicar un motivo de anulación (mínimo 3 caracteres).");
-      setTimeout(() => setMsg(""), 3000);
-      return;
-    }
-
     // Calculate what was actually deducted from seller's credit (total - commission)
     const total = Number(ticket.total) || 0;
     const commission = Number(ticket.commission || 0);
@@ -149,10 +143,10 @@ export default function TicketsScreen({ user, onGoVender }: TicketsScreenProps) 
     const commissionKept = total - netDeduction;
 
     try {
-      // Annul ticket via API (incluye motivo)
-      await annulTicketMut.mutateAsync({ id: ticket.id, annulledBy: user.id, reason });
+      // Annul ticket via API
+      await annulTicketMut.mutateAsync({ id: ticket.id, annulledBy: user.id });
 
-      logAudit({ type: "ticket_annul", userId: ticket.userId, userName: ticket.seller || "", groupId: user.groupId, amount: Number(ticket.total) || 0, description: `Ticket anulado: ${ticket.code} — Motivo: ${reason}`, ticketCode: ticket.code });
+      logAudit({ type: "ticket_annul", userId: ticket.userId, userName: ticket.seller || "", groupId: user.groupId, amount: Number(ticket.total) || 0, description: `Ticket anulado: ${ticket.code}`, ticketCode: ticket.code });
 
       setSelectedTicket(null);
       utils.ticket.list.invalidate();
@@ -805,17 +799,9 @@ export default function TicketsScreen({ user, onGoVender }: TicketsScreenProps) 
                     <span className="font-medium text-gray-900">{getGroupName()}</span>
                   </div>
                   {selectedTicket.status === "cancelled" && selectedTicket.annulledBy && (
-                    <div className="col-span-2 space-y-1">
-                      <div>
-                        <span className="text-gray-500 block">{t(lang, "tickets_annulled_by")}</span>
-                        <span className="font-medium text-red-600">{getSellerName(selectedTicket.annulledBy)}</span>
-                      </div>
-                      {selectedTicket.annulReason && (
-                        <div>
-                          <span className="text-gray-500 block">Motivo de anulación</span>
-                          <span className="font-medium text-red-700">{selectedTicket.annulReason}</span>
-                        </div>
-                      )}
+                    <div className="col-span-2">
+                      <span className="text-gray-500 block">{t(lang, "tickets_annulled_by")}</span>
+                      <span className="font-medium text-red-600">{getSellerName(selectedTicket.annulledBy)}</span>
                     </div>
                   )}
                 </div>
