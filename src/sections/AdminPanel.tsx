@@ -7,19 +7,23 @@ import { pushAppNotification } from "@/sections/SettingsScreen";
 import BalanceScreen from "@/sections/BalanceScreen";
 import ReportesScreen from "@/sections/ReportesScreen";
 import TicketsScreen from "@/sections/TicketsScreen";
+import SorteosScreen from "@/sections/SorteosScreen";
 import {
   Ticket, Users, Plus, ArrowLeft, Trash2,
   Settings, Trophy, Ban, BarChart3, ChevronRight, X, DollarSign, Wallet, Percent,
   ChevronLeft, UserPlus, Pencil, Shield, Lock, Check, Smartphone, Search
 } from "lucide-react";
 
-type AdminSection = "menu" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
+type AdminSection = "menu" | "balance" | "sorteos" | "ventas" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
 
 interface AdminPanelProps {
   user: SessionUser;
 }
 
 const MENU_ITEMS = [
+  { id: "sorteos" as AdminSection, labelKey: "nav_sorteos", descKey: "admin_menu_sorteos_desc", icon: Trophy, roles: ["admin", "supervisor"] },
+  { id: "ventas" as AdminSection, labelKey: "nav_ventas", descKey: "admin_menu_reportes_desc", icon: BarChart3, roles: ["admin", "supervisor"] },
+  { id: "balance" as AdminSection, labelKey: "nav_balance", descKey: "admin_menu_balance_desc", icon: Wallet, roles: ["admin", "supervisor"] },
   { id: "loterias" as AdminSection, labelKey: "admin_menu_loterias", descKey: "admin_menu_loterias_desc", icon: Ticket, roles: ["admin"] },
   { id: "grupos" as AdminSection, labelKey: "admin_menu_grupos", descKey: "admin_menu_grupos_desc", icon: Users, roles: ["admin"] },
   { id: "usuarios" as AdminSection, labelKey: "admin_menu_usuarios", descKey: "admin_menu_usuarios_desc", icon: Users, roles: ["admin", "supervisor"] },
@@ -51,6 +55,9 @@ export default function AdminPanel({ user }: AdminPanelProps) {
               {t(lang, MENU_ITEMS.find((m) => m.id === section)?.labelKey || "")}
             </h2>
           </div>
+          {section === "sorteos" && (canAccess("sorteos") ? <SorteosScreen user={user} /> : <AccessDenied lang={lang} />)}
+          {section === "ventas" && (canAccess("ventas") ? <ReportesGrupoSection user={user} /> : <AccessDenied lang={lang} />)}
+          {section === "balance" && (canAccess("balance") ? <BalanceVendedoresSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "loterias" && (canAccess("loterias") ? <LoteriasSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "grupos" && (canAccess("grupos") ? <GruposSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "usuarios" && (canAccess("usuarios") ? <UsuariosSection user={user} /> : <AccessDenied lang={lang} />)}
@@ -62,6 +69,35 @@ export default function AdminPanel({ user }: AdminPanelProps) {
           {section === "limites" && (canAccess("limites") ? <LimitesSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "config" && (canAccess("config") ? <ConfigSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "dispositivos" && (canAccess("dispositivos") ? <DispositivosSection user={user} /> : <AccessDenied lang={lang} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BalanceVendedoresSection({ user }: { user: SessionUser }) {
+  const userList = trpc.lotteryUser.list.useQuery();
+  const [selectedId, setSelectedId] = useState("");
+  const allSellers = (userList.data || []).filter((u: any) => u.role === "user");
+  const sellers = user.role === "supervisor"
+    ? allSellers.filter((u: any) => u.groupId === user.groupId)
+    : allSellers;
+  const selected = sellers.find((u: any) => String(u.id) === selectedId);
+
+  return (
+    <div className="px-4 py-4 space-y-3 overflow-y-auto">
+      <div>
+        <label className="text-xs font-semibold text-gray-600 mb-1 block">Seleccionar vendedor</label>
+        <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} className="w-full px-3 py-2.5 border border-[var(--bv-primary-soft)] rounded-lg text-sm bg-white">
+          <option value="">Elige un vendedor para consultar su balance</option>
+          {sellers.map((seller: any) => <option key={seller.id} value={String(seller.id)}>{seller.name} · Banca {seller.bankNumber}</option>)}
+        </select>
+      </div>
+      {selected ? (
+        <BalanceScreen user={user} viewUser={selected} />
+      ) : (
+        <div className="rounded-xl border border-dashed border-gray-300 bg-white p-6 text-center text-sm text-gray-500">
+          Selecciona un vendedor para ver su balance con el mismo detalle que aparece en su cuenta.
         </div>
       )}
     </div>
