@@ -7,19 +7,23 @@ import { pushAppNotification } from "@/sections/SettingsScreen";
 import BalanceScreen from "@/sections/BalanceScreen";
 import ReportesScreen from "@/sections/ReportesScreen";
 import TicketsScreen from "@/sections/TicketsScreen";
+import SorteosScreen from "@/sections/SorteosScreen";
 import {
   Ticket, Users, Plus, ArrowLeft, Trash2,
   Settings, Trophy, Ban, BarChart3, ChevronRight, X, DollarSign, Wallet, Percent,
   ChevronLeft, UserPlus, Pencil, Shield, Lock, Check, Smartphone, Search
 } from "lucide-react";
 
-type AdminSection = "menu" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
+type AdminSection = "menu" | "balance" | "ventas" | "sorteos" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
 
 interface AdminPanelProps {
   user: SessionUser;
 }
 
 const MENU_ITEMS = [
+  { id: "balance" as AdminSection, labelKey: "nav_balance", descKey: "admin_menu_monitoreo_desc", icon: Wallet, roles: ["admin", "supervisor"] },
+  { id: "ventas" as AdminSection, labelKey: "nav_ventas", descKey: "admin_menu_reportes_desc", icon: BarChart3, roles: ["admin", "supervisor"] },
+  { id: "sorteos" as AdminSection, labelKey: "nav_sorteos", descKey: "admin_menu_ganadores_desc", icon: Trophy, roles: ["admin", "supervisor"] },
   { id: "loterias" as AdminSection, labelKey: "admin_menu_loterias", descKey: "admin_menu_loterias_desc", icon: Ticket, roles: ["admin"] },
   { id: "grupos" as AdminSection, labelKey: "admin_menu_grupos", descKey: "admin_menu_grupos_desc", icon: Users, roles: ["admin"] },
   { id: "usuarios" as AdminSection, labelKey: "admin_menu_usuarios", descKey: "admin_menu_usuarios_desc", icon: Users, roles: ["admin", "supervisor"] },
@@ -51,6 +55,9 @@ export default function AdminPanel({ user }: AdminPanelProps) {
               {t(lang, MENU_ITEMS.find((m) => m.id === section)?.labelKey || "")}
             </h2>
           </div>
+          {section === "balance" && (canAccess("balance") ? <AdminBalancesSection user={user} /> : <AccessDenied lang={lang} />)}
+          {section === "ventas" && (canAccess("ventas") ? <ReportesScreen user={user} /> : <AccessDenied lang={lang} />)}
+          {section === "sorteos" && (canAccess("sorteos") ? <SorteosScreen user={user} /> : <AccessDenied lang={lang} />)}
           {section === "loterias" && (canAccess("loterias") ? <LoteriasSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "grupos" && (canAccess("grupos") ? <GruposSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "usuarios" && (canAccess("usuarios") ? <UsuariosSection user={user} /> : <AccessDenied lang={lang} />)}
@@ -91,6 +98,75 @@ function MenuScreen({ onNavigate, role, lang }: { onNavigate: (s: AdminSection) 
           <ChevronRight size={16} className="text-gray-300 shrink-0" />
         </button>
       ))}
+    </div>
+  );
+}
+
+// ─── BALANCES DE VENDEDORES ─────────────────────────────────────────
+function AdminBalancesSection({ user }: { user: SessionUser }) {
+  const [selectedUser, setSelectedUser] = useState<any>(null);
+  const [searchVendor, setSearchVendor] = useState("");
+  const userQuery = trpc.lotteryUser.list.useQuery();
+  const vendors = (userQuery.data || []).filter((item: any) => item.role === "user");
+
+  if (selectedUser) {
+    return (
+      <div className="h-full min-h-0 flex flex-col">
+        <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 bg-white border-b border-gray-100">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-gray-900 truncate">{selectedUser.name}</p>
+            <p className="text-[11px] text-gray-500">Banca: {selectedUser.bankNumber}</p>
+          </div>
+          <button onClick={() => setSelectedUser(null)} className="px-3 py-1.5 rounded-lg bg-gray-100 text-gray-700 text-xs font-bold">Volver a vendedores</button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <BalanceScreen
+            user={user}
+            viewUser={{
+              id: selectedUser.id,
+              name: selectedUser.name,
+              bankNumber: selectedUser.bankNumber,
+              credit: String(selectedUser.credit ?? "0"),
+              commission: String(selectedUser.commission ?? "0"),
+              language: user.language,
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-4 py-4 space-y-3">
+      <p className="text-xs text-gray-500">Selecciona un vendedor para consultar su balance completo, con el mismo detalle que aparece en su cuenta. Esta consulta no modifica sus movimientos ni su crédito.</p>
+      <input
+        type="search"
+        placeholder="Buscar vendedor por nombre o número de banca..."
+        className="w-full px-3 py-2.5 border border-[var(--bv-primary-soft)] rounded-lg text-sm"
+        value={searchVendor}
+        onChange={(event) => setSearchVendor(event.target.value)}
+      />
+      {userQuery.isLoading ? (
+        <p className="py-6 text-center text-sm text-gray-400">Cargando vendedores...</p>
+      ) : vendors.length === 0 ? (
+        <p className="py-6 text-center text-sm text-gray-400">No hay vendedores disponibles.</p>
+      ) : (
+        <div className="space-y-2">
+          {vendors.filter((vendor: any) => `${vendor.name || ""} ${vendor.bankNumber || ""}`.toLowerCase().includes(searchVendor.toLowerCase())).map((vendor: any) => (
+            <button
+              key={vendor.id}
+              onClick={() => setSelectedUser(vendor)}
+              className="w-full flex items-center justify-between gap-3 p-3 bg-white rounded-xl border border-gray-100 shadow-sm text-left hover:border-[var(--bv-primary-soft)]"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900 truncate">{vendor.name}</p>
+                <p className="text-xs text-gray-500">Banca: {vendor.bankNumber} · Crédito: ${formatMoney(vendor.credit)}</p>
+              </div>
+              <ChevronRight size={18} className="shrink-0 text-gray-400" />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

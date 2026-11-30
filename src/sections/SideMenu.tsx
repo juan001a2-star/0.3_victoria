@@ -64,7 +64,7 @@ export default function SideMenu({ open, onClose, user, onNavigate, onLogout, on
 
         {/* Menu Items */}
         <nav className="flex-1 py-3 overflow-y-auto">
-          {MENU_ITEMS.filter((item) => user.role === "user" || (item.id !== "vender" && item.id !== "balance" && item.id !== "tickets")).map((item) => (
+          {MENU_ITEMS.filter((item) => user.role === "user" || (item.id !== "vender" && item.id !== "balance" && item.id !== "tickets" && (!(user.role === "admin" || user.role === "supervisor") || (item.id !== "reportes" && item.id !== "sorteos")))).map((item) => (
             <button
               key={item.id}
               onClick={() => onNavigate(item.id)}
