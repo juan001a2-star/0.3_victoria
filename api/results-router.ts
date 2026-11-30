@@ -52,7 +52,7 @@ export const resultsRouter = createRouter({
       // Cruzar con loterías del sistema + estado (ya importado o no)
       const enriched = [];
       for (const lot of active) {
-        const scraped = results.find((r) => r.systemName === lot.name);
+        const scraped = results.find((r) => r.systemName === lot.name && r.date === dateIso);
         const existing = await db
           .select()
           .from(winners)

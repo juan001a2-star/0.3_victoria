@@ -195,6 +195,85 @@ export const SOURCES = [
   "https://www.nacionalloteria.com/republica-dominicana/resultados-leidsa.php",
 ];
 
+
+/** Consulta autorizada de EnLoteria. El token solo se usa en el servidor. */
+async function fetchEnLoteriaResults(date?: string): Promise<{ results: ScrapedResult[]; errors: string[] }> {
+  const token = process.env.ENLOTERIA_TOKEN?.trim();
+  if (!token) return { results: [], errors: ["EnLoteria: falta configurar ENLOTERIA_TOKEN en el servidor."] };
+
+  const results: ScrapedResult[] = [];
+  const errors: string[] = [];
+  const base = "https://enloteria.com/api/v1/events";
+  // Consultar desde medianoche de República Dominicana para no depender de
+  // /events/recent (que solo cubre los últimos cinco minutos).
+  const sinceTime = `${date || todayISO()}T00:00:00-04:00`;
+  let cursor: string | null = null;
+  let pages = 0;
+
+  try {
+    do {
+      const url = new URL(cursor ? `${base}` : `${base}`);
+      url.searchParams.set("limit", "500");
+      if (cursor) url.searchParams.set("since", cursor);
+      else url.searchParams.set("since_time", sinceTime);
+
+      const response = await fetch(url.toString(), {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+          "User-Agent": "BancaVictoria/1.0 (+https://enloteria.com)",
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) {
+        const detail = response.status === 401 || response.status === 403
+          ? "token rechazado o sin autorización (HTTP " + response.status + ")"
+          : `HTTP ${response.status}`;
+        throw new Error(detail);
+      }
+
+      const payload = await response.json() as {
+        events?: Array<{ id?: string; type?: string; data?: { lottery?: { slug?: string; name?: string }; drawing?: { date?: string; numbers?: string[] } } }>;
+        has_more?: boolean;
+        next_cursor?: string;
+      };
+
+      for (const event of payload.events || []) {
+        if (event.type !== "drawing.published" && event.type !== "drawing.updated") continue;
+        const lottery = event.data?.lottery;
+        const drawing = event.data?.drawing;
+        const numbers = drawing?.numbers || [];
+        if (!lottery || !drawing?.date || numbers.length < 3) continue;
+        if (date && drawing.date !== date) continue;
+        const systemName = matchSystemName(`${lottery.name || ""} ${lottery.slug || ""}`);
+        if (!systemName) continue;
+        const first = pad2(String(numbers[0]));
+        const second = pad2(String(numbers[1]));
+        const third = pad2(String(numbers[2]));
+        if (!first || !second || !third) continue;
+        results.push({
+          systemName,
+          sourceName: lottery.name || lottery.slug || systemName,
+          firstPrize: first,
+          secondPrize: second,
+          thirdPrize: third,
+          date: drawing.date,
+          source: "EnLoteria API",
+          confidence: "high",
+        });
+      }
+
+      cursor = payload.has_more && payload.next_cursor ? payload.next_cursor : null;
+      pages += 1;
+    } while (cursor && pages < 10);
+
+    if (cursor) errors.push("EnLoteria: se alcanzó el límite de paginación; algunos eventos podrían quedar pendientes.");
+  } catch (error: any) {
+    errors.push(`EnLoteria API: ${error?.message || String(error)}`);
+  }
+  return { results, errors };
+}
+
 /**
  * Obtiene resultados de todas las fuentes configuradas.
  * Nunca lanza si una fuente falla; acumula lo que pueda.
@@ -205,6 +284,14 @@ export async function scrapeAllResults(opts?: {
 }): Promise<{ results: ScrapedResult[]; errors: string[]; scrapedAt: string }> {
   const errors: string[] = [];
   const bySystem = new Map<string, ScrapedResult>();
+
+  // EnLoteria es la fuente prioritaria cuando hay token configurado.
+  const api = await fetchEnLoteriaResults(opts?.date);
+  errors.push(...api.errors);
+  for (const result of api.results) {
+    if (opts?.onlySystemNames && !opts.onlySystemNames.includes(result.systemName)) continue;
+    bySystem.set(result.systemName, result);
+  }
 
   for (const url of SOURCES) {
     try {
