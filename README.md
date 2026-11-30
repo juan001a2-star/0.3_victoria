@@ -71,3 +71,7 @@ export default defineConfig([
   },
 ])
 ```
+
+## Scraper de resultados con Playwright
+
+La imagen Docker instala Playwright y Chromium durante la construcción. Para ejecutar el scraper fuera de Docker, instala también `playwright` y Chromium (`npm install playwright` y `npx playwright install chromium`). La vista previa no guarda resultados; la importación sigue requiriendo confirmación del administrador o supervisor.

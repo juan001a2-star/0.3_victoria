@@ -12,6 +12,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# Playwright + Chromium para consultar páginas con contenido JavaScript.
+RUN npm install --no-save playwright@1.56.1 \
+    && npx playwright install --with-deps chromium
+
 # Código fuente
 COPY . .
 

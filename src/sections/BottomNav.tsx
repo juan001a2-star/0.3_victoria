@@ -1,4 +1,4 @@
-import { ShoppingCart, BarChart3, Receipt, Trophy, ShieldCheck } from "lucide-react";
+import { ShoppingCart, BarChart3, Receipt, Trophy } from "lucide-react";
 import { t } from "@/i18n";
 import type { Lang } from "@/i18n";
 
@@ -15,16 +15,9 @@ const NAV_ITEMS = [
   { id: "tickets", key: "nav_tickets", icon: Receipt },
   { id: "sorteos", key: "nav_sorteos", icon: Trophy },
 ];
-const ADMIN_NAV_ITEMS = [
-  { id: "admin", key: "nav_admin", icon: ShieldCheck },
-];
 
 export default function BottomNav({ active, onNavigate, userRole, language }: BottomNavProps) {
-  const items = userRole === "user"
-    ? NAV_ITEMS
-    : userRole === "admin" || userRole === "supervisor"
-      ? ADMIN_NAV_ITEMS
-      : NAV_ITEMS.filter((item) => item.id !== "vender" && item.id !== "balance" && item.id !== "tickets");
+  const items = userRole === "user" ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id !== "vender" && item.id !== "balance" && item.id !== "tickets");
   return (
     <nav className="shrink-0 h-16 bg-white border-t border-green-100 shadow-[0_-2px_10px_rgba(0,0,0,0.05)] flex items-center justify-around px-2 z-40">
       {items.map((item) => {

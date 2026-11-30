@@ -122,6 +122,8 @@ export default function VenderScreen({ user }: VenderScreenProps) {
     } catch { /* ignore */ }
   }, [allLotteries]);
   const [input, setInput] = useState("");
+  // Modalidad seleccionada en el panel de venta. Auto conserva la detección actual.
+  const [selectedPlayMode, setSelectedPlayMode] = useState<"auto" | "directo" | "pale" | "terna" | "cuatrena" | "tripleta">("auto");
   const [amount, setAmount] = useState("");
   const [amountPinned, setAmountPinned] = useState(false);
   const [selectedLotteries, setSelectedLotteries] = useState<Lottery[]>([]);
@@ -350,13 +352,26 @@ export default function VenderScreen({ user }: VenderScreenProps) {
               combosToAdd.push({ number: cleanNumber.replace(".", ""), type: detectedType });
             }
           } else {
-            // Sin /: tipo por longitud / punto (cuatrena)
-            // 2 cifras → directo; 3 → terna; 4 → pale; 6 → tripleta; con . → cuatrena
-            const detectedType = detectPlayType(partBase);
+            // Auto mantiene la detección existente. Las demás modalidades fijan
+            // explícitamente el tipo y validan la cantidad de cifras.
+            const detectedType = selectedPlayMode === "auto"
+              ? detectPlayType(partBase)
+              : selectedPlayMode;
+            const expectedDigits: Record<string, number> = {
+              directo: 2, terna: 3, pale: 4, cuatrena: 4, tripleta: 6,
+            };
             if (detectedType === "invalido" as PlayType) { showMsg(`"${part}" no es valido`); continue; }
+            if (selectedPlayMode !== "auto" && cleanDigits.length !== expectedDigits[detectedType]) {
+              const modeLabel: Record<string, string> = {
+                directo: "2 cifras", terna: "3 cifras", pale: "4 cifras para Palé",
+                cuatrena: "4 cifras", tripleta: "6 cifras",
+              };
+              showMsg(`${modeLabel[detectedType] || "Cantidad de cifras incorrecta"}: revisa el número`);
+              continue;
+            }
             const cleanNumber = (detectedType === "pale" || detectedType === "tripleta")
               ? cleanDigits
-              : partBase.replace(/[^0-9]/g, "");
+              : cleanDigits;
             combosToAdd.push({ number: cleanNumber, type: detectedType });
           }
 
@@ -393,7 +408,7 @@ export default function VenderScreen({ user }: VenderScreenProps) {
     if (!amountPinned) setAmount("");
     // Después de agregar jugada, el foco vuelve siempre a la casilla de números
     setActiveField("numero");
-  }, [input, amount, amountPinned, selectedLotteries, showMsg, normalizePlayNumber, userCredit, user.id]);
+  }, [input, amount, amountPinned, selectedLotteries, selectedPlayMode, showMsg, normalizePlayNumber, userCredit, user.id]);
 
   const handleKeypad = useCallback((key: string) => {
     if (activeField === "monto") {
@@ -1009,6 +1024,26 @@ export default function VenderScreen({ user }: VenderScreenProps) {
       )}
 
       <div className="px-3 pt-2 pb-1 bg-white border-t border-green-100 shrink-0 space-y-1.5">
+        <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide" role="group" aria-label="Selector de modalidades">
+          {([
+            ["auto", "Auto"],
+            ["directo", "Directo"],
+            ["pale", "Palé"],
+            ["terna", "3 Cifras"],
+            ["cuatrena", "4 Cifras"],
+            ["tripleta", "Tripleta"],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setSelectedPlayMode(value)}
+              aria-pressed={selectedPlayMode === value}
+              className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${selectedPlayMode === value ? "border-[var(--bv-primary)] bg-[var(--bv-primary)] text-white shadow-sm" : "border-gray-200 bg-white text-gray-700 hover:bg-green-50"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="flex gap-2">
           <div className="flex-1 relative">
             <div

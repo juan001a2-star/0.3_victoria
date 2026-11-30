@@ -35,6 +35,8 @@ export const LOTTERY_ALIASES: Record<string, string[]> = {
   "New Jersey Noche": ["new jersey noche", "nj evening", "jersey evening"],
   "Georgia Dia": ["georgia dia", "georgia día", "georgia mid-day"],
   "Georgia Tarde": ["georgia tarde", "georgia evening", "georgia night"],
+  "New York Dia": ["new york dia", "new york midday", "ny midday", "new york mid day"],
+  "New York Noche": ["new york noche", "new york evening", "ny evening", "new york evening numbers"],
   "Primera Día": ["primera dia", "primera día", "la primera dia", "quiniela la primera"],
   "Primera Noche": ["primera noche", "la primera noche"],
   "La Suerte Día": ["la suerte dia", "la suerte día", "suerte dia"],
@@ -179,7 +181,15 @@ async function fetchText(url: string, timeoutMs = 12000): Promise<string> {
   }
 }
 
-const SOURCES = [
+/** Fuentes autorizadas para la consulta previa. Se priorizan páginas oficiales. */
+export const SOURCES = [
+  "https://nylottery.ny.gov/es",
+  "https://floridalottery.com/es/games/winning-numbers",
+  "https://www.galottery.com/en-us/winning-numbers.html",
+  "https://www.lotteryusa.com/new-jersey/",
+  "https://enloteria.com/",
+  "https://loteriasdominicanas.com/",
+  // Fuentes dominicanas adicionales de respaldo
   "https://loterias.do/",
   "https://loterias.do/leidsa/",
   "https://www.nacionalloteria.com/republica-dominicana/resultados-leidsa.php",
@@ -202,11 +212,10 @@ export async function scrapeAllResults(opts?: {
       const parsed = parseGenericHtml(html, url);
       for (const r of parsed) {
         if (opts?.onlySystemNames && !opts.onlySystemNames.includes(r.systemName)) continue;
-        // Preferir primera aparición (fuentes en orden de prioridad)
-        if (!bySystem.has(r.systemName)) {
-          if (opts?.date) r.date = opts.date;
-          bySystem.set(r.systemName, r);
-        }
+        // Preferir primera aparición (fuentes en orden de prioridad).
+        // No sustituir la fecha detectada por la fecha solicitada: eso podría
+        // etiquetar accidentalmente un resultado antiguo como resultado de hoy.
+        if (!bySystem.has(r.systemName)) bySystem.set(r.systemName, r);
       }
     } catch (e: any) {
       errors.push(`${url}: ${e?.message || String(e)}`);
@@ -215,7 +224,7 @@ export async function scrapeAllResults(opts?: {
 
   // Si faltan loterías críticas y está instalado Playwright, intentar JS-render
   const missingCritical = (opts?.onlySystemNames || Object.keys(LOTTERY_ALIASES)).filter(
-    (n) => !bySystem.has(n) && /leidsa|nacional|loteka|real|gana/i.test(n)
+    (n) => !bySystem.has(n) && /leidsa|nacional|loteka|real|gana|new york|new jersey|florida|georgia/i.test(n)
   );
   if (missingCritical.length > 0) {
     try {
@@ -256,7 +265,7 @@ async function scrapeWithPlaywrightOptional(
   const browser = await playwright.chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    const urls = ["https://loterias.do/", "https://www.leidsa.com/"];
+    const urls = SOURCES;
     for (const url of urls) {
       try {
         await page.goto(url, { waitUntil: "networkidle", timeout: 20000 });
@@ -266,7 +275,7 @@ async function scrapeWithPlaywrightOptional(
         for (const r of parsed) {
           if (systemNames.length && !systemNames.includes(r.systemName)) continue;
           if (!results.some((x) => x.systemName === r.systemName)) {
-            results.push({ ...r, confidence: "high", source: url + " (playwright)" });
+            results.push({ ...r, confidence: "medium", source: url + " (Playwright)" });
           }
         }
       } catch (e: any) {
