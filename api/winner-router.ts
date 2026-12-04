@@ -103,11 +103,10 @@ export const winnerRouter = createRouter({
       return db.select().from(winners).orderBy(desc(winners.createdAt));
     }),
 
-  // Modificar un resultado ya ingresado. Solo admin/supervisor (el cobrador puede
-  // ingresar pero no modificar lo ya guardado). Si lo ingreso el administrador,
-  // solo el administrador puede modificarlo. Reprocesa: revierte lo pagado con los
-  // numeros viejos y vuelve a pagar segun los numeros nuevos.
-  update: managerLotteryQuery
+  // Modificar un resultado ya ingresado. Exclusivo del administrador, sin importar
+  // quién lo creó ni cuántas veces haya sido corregido. Reprocesa los tickets
+  // afectados y registra los movimientos contables de reversión y nuevo pago.
+  update: adminLotteryQuery
     .input(z.object({
       id: z.number(),
       firstPrize: z.string().min(1),
@@ -121,17 +120,6 @@ export const winnerRouter = createRouter({
       const existingRows = await db.select().from(winners).where(eq(winners.id, input.id));
       const existing = existingRows[0];
       if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Resultado no encontrado." });
-
-      if (existing.createdBy) {
-        const creatorRows = await db.select().from(lotteryUsers).where(eq(lotteryUsers.id, existing.createdBy));
-        const creator = creatorRows[0];
-        const rank: Record<string, number> = { admin: 3, supervisor: 2, collector: 1 };
-        const actorRank = rank[actor.role] ?? 0;
-        const creatorRank = creator ? (rank[creator.role] ?? 0) : 0;
-        if (actorRank < creatorRank) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "No tiene permiso para modificar un resultado ingresado por un rango superior." });
-        }
-      }
 
       return db.transaction(async (tx) => {
         // 1) Revertir lo pagado con los numeros anteriores para este sorteo especifico

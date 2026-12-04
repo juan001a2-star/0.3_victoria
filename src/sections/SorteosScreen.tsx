@@ -29,7 +29,7 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
   const [pendingAlert, setPendingAlert] = useState(0);
   const alertedRef = useRef<string>("");
 
-  const canEdit = ["admin", "supervisor", "collector"].includes(user.role);
+  const canEdit = user.role === "admin";
   const canImport = ["admin", "supervisor"].includes(user.role);
 
   const lotteryQuery = trpc.lottery.list.useQuery();

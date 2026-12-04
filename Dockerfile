@@ -15,13 +15,15 @@ RUN npm ci
 # Playwright + Chromium para consultar páginas con contenido JavaScript.
 RUN npm install --no-save --package-lock=false playwright@1.56.1 \
     && npx playwright install --with-deps chromium \
-    && node -e "import('playwright').then(({chromium}) => console.log('Playwright listo:', chromium.executablePath()))"
+    && npm ls playwright --depth=0 \
+    && node --input-type=module -e "import('playwright').then(({chromium}) => console.log('Playwright listo:', chromium.executablePath()))"
 
 # Código fuente
 COPY . .
 
 # Build frontend + bundle del backend
-RUN npm run build
+RUN npm run build \
+    && node --input-type=module -e "import('playwright').then(({chromium}) => console.log('Playwright disponible desde runtime:', chromium.executablePath()))"
 
 ENV NODE_ENV=production
 ENV PORT=3000
