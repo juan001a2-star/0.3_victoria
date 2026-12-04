@@ -13,8 +13,9 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Playwright + Chromium para consultar páginas con contenido JavaScript.
-RUN npm install --no-save playwright@1.56.1 \
-    && npx playwright install --with-deps chromium
+RUN npm install --no-save --package-lock=false playwright@1.56.1 \
+    && npx playwright install --with-deps chromium \
+    && node -e "import('playwright').then(({chromium}) => console.log('Playwright listo:', chromium.executablePath()))"
 
 # Código fuente
 COPY . .

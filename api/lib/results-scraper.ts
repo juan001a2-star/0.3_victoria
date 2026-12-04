@@ -81,10 +81,14 @@ function matchSystemName(sourceLabel: string): string | null {
 }
 
 function todayISO(): string {
-  const d = new Date();
-  // America/Santo_Domingo ≈ UTC-4
-  const local = new Date(d.getTime() - 4 * 60 * 60 * 1000);
-  return local.toISOString().slice(0, 10);
+  // La fecha de trabajo de Victoria se basa en Guyane française (UTC-3),
+  // no en la zona UTC del servidor de Render ni en la zona dominicana.
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Cayenne",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
 function parseDateFromText(text: string): string | null {
@@ -244,7 +248,8 @@ async function fetchEnLoteriaResults(date?: string): Promise<{ results: ScrapedR
         const drawing = event.data?.drawing;
         const numbers = drawing?.numbers || [];
         if (!lottery || !drawing?.date || numbers.length < 3) continue;
-        if (date && drawing.date !== date) continue;
+        const drawingDate = String(drawing.date).slice(0, 10);
+        if (date && drawingDate !== date) continue;
         const systemName = matchSystemName(`${lottery.name || ""} ${lottery.slug || ""}`);
         if (!systemName) continue;
         const first = pad2(String(numbers[0]));
@@ -257,7 +262,7 @@ async function fetchEnLoteriaResults(date?: string): Promise<{ results: ScrapedR
           firstPrize: first,
           secondPrize: second,
           thirdPrize: third,
-          date: drawing.date,
+          date: drawingDate,
           source: "EnLoteria API",
           confidence: "high",
         });
@@ -333,8 +338,8 @@ export async function scrapeAllResults(opts?: {
 }
 
 /**
- * Playwright opcional: solo si está instalado `playwright` en node_modules.
- * No es dependencia obligatoria; si no está, se ignora en silencio.
+ * Playwright se instala en la imagen Docker de producción. Se carga de forma
+ * dinámica para que el bundle del backend no empaquete Chromium ni sus binarios.
  */
 async function scrapeWithPlaywrightOptional(
   systemNames: string[]
@@ -343,22 +348,41 @@ async function scrapeWithPlaywrightOptional(
   const results: ScrapedResult[] = [];
   let playwright: any;
   try {
-    // @ts-ignore optional dependency
+    // @ts-ignore playwright se instala en Docker y se mantiene externo al bundle.
     playwright = await import("playwright");
-  } catch {
-    return { results, errors: ["Playwright no instalado (opcional). Usa: npm i playwright && npx playwright install chromium"] };
+  } catch (error: any) {
+    return {
+      results,
+      errors: [`Playwright no está disponible en el servidor: ${error?.message || String(error)}. Comprueba el último despliegue Docker.`],
+    };
   }
 
-  const browser = await playwright.chromium.launch({ headless: true });
+  let browser: any;
   try {
-    const page = await browser.newPage();
-    const urls = SOURCES;
-    for (const url of urls) {
+    browser = await playwright.chromium.launch({
+      headless: true,
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
+  } catch (error: any) {
+    return {
+      results,
+      errors: [`Playwright está instalado, pero Chromium no pudo iniciarse: ${error?.message || String(error)}. Revisa la instalación de Chromium en Docker.`],
+    };
+  }
+
+  try {
+    const page = await browser.newPage({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    });
+    page.setDefaultNavigationTimeout(30000);
+    page.setDefaultTimeout(10000);
+    for (const url of SOURCES) {
       try {
-        await page.goto(url, { waitUntil: "networkidle", timeout: 20000 });
-        await page.waitForTimeout(1500);
+        // networkidle suele bloquearse en páginas con analítica o conexiones vivas.
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await page.waitForTimeout(1800);
         const html = await page.content();
-        const parsed = parseGenericHtml(html, url + "#pw");
+        const parsed = parseGenericHtml(html, url + "#playwright");
         for (const r of parsed) {
           if (systemNames.length && !systemNames.includes(r.systemName)) continue;
           if (!results.some((x) => x.systemName === r.systemName)) {
@@ -366,7 +390,7 @@ async function scrapeWithPlaywrightOptional(
           }
         }
       } catch (e: any) {
-        errors.push(`pw ${url}: ${e?.message || String(e)}`);
+        errors.push(`Playwright ${url}: ${e?.message || String(e)}`);
       }
     }
   } finally {

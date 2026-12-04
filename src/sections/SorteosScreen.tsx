@@ -11,7 +11,14 @@ interface SorteosScreenProps {
 
 export default function SorteosScreen({ user }: SorteosScreenProps) {
   const lang = user.language || "es";
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [selectedDate, setSelectedDate] = useState(() =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Cayenne",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date())
+  );
   const [selectedLottery, setSelectedLottery] = useState<number | undefined>();
   const [showAddForm, setShowAddForm] = useState(false);
   const [showImport, setShowImport] = useState(false);

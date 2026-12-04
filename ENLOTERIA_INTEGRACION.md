@@ -9,3 +9,12 @@
 - No incluir el token en el frontend, repositorio, capturas ni logs.
 
 La respuesta de la API debe verificarse en Render con el token real. La compilación no fue ejecutada en este entorno porque el ZIP no incluye `node_modules`.
+
+
+## Verificación de Docker / Playwright
+
+- El `Dockerfile` instala Playwright 1.56.1 y Chromium durante la construcción de la imagen.
+- El bundle del backend mantiene `playwright` como módulo externo para que Node lo cargue desde `node_modules` en tiempo de ejecución; no se deben empaquetar los binarios de Chromium dentro de `dist`.
+- La construcción de Docker comprueba que el paquete Playwright puede importarse y muestra la ruta del ejecutable Chromium.
+- Si Render sigue mostrando que Playwright no está disponible, confirmar que el servicio está usando `runtime: docker`, `dockerfilePath: ./Dockerfile` y que se realizó un despliegue nuevo con borrado de caché.
+- El extractor HTML genérico sigue siendo una aproximación: una fuente puede responder correctamente y aun así requerir un adaptador específico de su estructura para reconocer los tres premios.
