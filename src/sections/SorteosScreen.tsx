@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import { trpc } from "@/providers/trpc";
 import type { SessionUser } from "@/store";
-import { Trophy, Plus, Lock, Download, RefreshCw, CheckCircle, AlertTriangle, Bell } from "lucide-react";
+import { Trophy, Plus, Lock, Download, RefreshCw, CheckCircle, AlertTriangle } from "lucide-react";
 import { t } from "@/i18n";
-import { pushAppNotification } from "@/sections/SettingsScreen";
 
 interface SorteosScreenProps {
   user: SessionUser;
@@ -11,14 +10,7 @@ interface SorteosScreenProps {
 
 export default function SorteosScreen({ user }: SorteosScreenProps) {
   const lang = user.language || "es";
-  const [selectedDate, setSelectedDate] = useState(() =>
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Cayenne",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date())
-  );
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [selectedLottery, setSelectedLottery] = useState<number | undefined>();
   const [showAddForm, setShowAddForm] = useState(false);
   const [showImport, setShowImport] = useState(false);
@@ -26,10 +18,8 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
   const [message, setMessage] = useState("");
   const [selectedImport, setSelectedImport] = useState<Record<number, boolean>>({});
   const [importing, setImporting] = useState(false);
-  const [pendingAlert, setPendingAlert] = useState(0);
-  const alertedRef = useRef<string>("");
 
-  const canEdit = user.role === "admin";
+  const canEdit = ["admin", "supervisor", "collector"].includes(user.role);
   const canImport = ["admin", "supervisor"].includes(user.role);
 
   const lotteryQuery = trpc.lottery.list.useQuery();
@@ -38,7 +28,6 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
   const createWinner = trpc.winner.create.useMutation({
     onSuccess: () => {
       utils.winner.list.invalidate();
-      utils.results?.checkNew?.invalidate?.();
     },
   });
 
@@ -48,58 +37,8 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
     { enabled: canImport && showImport, staleTime: 30_000 }
   );
 
-  // Alerta post-cierre: loterías que cerraron hace ≥10 min sin resultado (+ scrape)
-  const dueQuery = trpc.results.dueAfterClose.useQuery(
-    { delayMinutes: 10, windowHours: 6, scrape: true },
-    { enabled: canImport, refetchInterval: 90_000 }
-  );
-
-  // Números detectados aunque el horario aún no marque “cerrado”
-  const checkNewQuery = trpc.results.checkNew.useQuery(undefined, {
-    enabled: canImport,
-    refetchInterval: 180_000,
-  });
-
   const lotteries = (lotteryQuery.data || []).filter((l: any) => l.active);
   const winners = winnerQuery.data || [];
-
-  useEffect(() => {
-    const dueCount = dueQuery.data?.needActionCount ?? 0;
-    const scrapeCount = checkNewQuery.data?.pendingCount ?? 0;
-    const count = Math.max(dueCount, scrapeCount);
-    setPendingAlert(count);
-
-    const dueItems = dueQuery.data?.needAction || [];
-    const withNums = dueItems.filter((x: any) => x.scraped);
-    if (dueCount > 0) {
-      const key = `due-${dueQuery.data?.checkedAt}-${dueCount}`;
-      if (alertedRef.current !== key) {
-        alertedRef.current = key;
-        const names = dueItems.slice(0, 3).map((p: any) => p.lotteryName).join(", ");
-        pushAppNotification(
-          withNums.length ? "Resultados listos para confirmar" : "Sorteos cerrados sin resultado",
-          withNums.length
-            ? `${withNums.length} con números detectados · ${names}${dueCount > 3 ? "…" : ""}. Abre Sorteos → Importar.`
-            : `${dueCount} lotería(s) cerraron y aún no tienen resultado: ${names}${dueCount > 3 ? "…" : ""}.`,
-          "updateAvailable"
-        );
-      }
-    } else if (scrapeCount > 0) {
-      const key = `scrape-${checkNewQuery.data?.date}-${scrapeCount}`;
-      if (alertedRef.current !== key) {
-        alertedRef.current = key;
-        const names = (checkNewQuery.data?.pending || [])
-          .slice(0, 3)
-          .map((p: any) => p.lotteryName)
-          .join(", ");
-        pushAppNotification(
-          "Resultados disponibles",
-          `${scrapeCount} lotería(s) con números detectados: ${names}${scrapeCount > 3 ? "…" : ""}. Revisa y confirma.`,
-          "updateAvailable"
-        );
-      }
-    }
-  }, [dueQuery.data, checkNewQuery.data]);
 
   const showMsg = (m: string, ms = 3500) => {
     setMessage(m);
@@ -173,7 +112,6 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
     setSelectedImport({});
     utils.winner.list.invalidate();
     previewQuery.refetch();
-    checkNewQuery.refetch();
     showMsg(`Importados: ${ok}${fail ? ` · Errores: ${fail}` : ""}`, 5000);
     if (ok > 0) setShowImport(false);
   };
@@ -189,16 +127,6 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-bold text-gray-900">{t(lang, "sorteos_title")}</h2>
           <div className="flex items-center gap-2">
-            {canImport && pendingAlert > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowImport(true)}
-                className="relative flex items-center gap-1 px-2.5 py-2 bg-amber-500 text-white rounded-lg text-xs font-bold hover:bg-amber-600"
-              >
-                <Bell size={14} />
-                <span>{pendingAlert}</span>
-              </button>
-            )}
             {canImport && (
               <button
                 type="button"
@@ -408,9 +336,24 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
             oficiales: verifica premios grandes contra la página de la lotería.
           </div>
 
-          {previewQuery.isLoading && (
+          {previewQuery.isFetching && !previewQuery.data && (
             <div className="flex-1 flex items-center justify-center text-gray-400 text-sm">
               Buscando resultados…
+            </div>
+          )}
+
+          {previewQuery.isError && (
+            <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <p className="font-bold">No se pudo completar la búsqueda.</p>
+              <p className="mt-1 break-words">{previewQuery.error.message}</p>
+              <button
+                type="button"
+                onClick={() => previewQuery.refetch()}
+                disabled={previewQuery.isFetching}
+                className="mt-3 rounded-lg bg-red-600 px-3 py-2 font-bold text-white disabled:opacity-50"
+              >
+                {previewQuery.isFetching ? "Reintentando…" : "Reintentar búsqueda"}
+              </button>
             </div>
           )}
 

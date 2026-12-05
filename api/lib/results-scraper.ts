@@ -35,8 +35,6 @@ export const LOTTERY_ALIASES: Record<string, string[]> = {
   "New Jersey Noche": ["new jersey noche", "nj evening", "jersey evening"],
   "Georgia Dia": ["georgia dia", "georgia día", "georgia mid-day"],
   "Georgia Tarde": ["georgia tarde", "georgia evening", "georgia night"],
-  "New York Dia": ["new york dia", "new york midday", "ny midday", "new york mid day"],
-  "New York Noche": ["new york noche", "new york evening", "ny evening", "new york evening numbers"],
   "Primera Día": ["primera dia", "primera día", "la primera dia", "quiniela la primera"],
   "Primera Noche": ["primera noche", "la primera noche"],
   "La Suerte Día": ["la suerte dia", "la suerte día", "suerte dia"],
@@ -81,14 +79,10 @@ function matchSystemName(sourceLabel: string): string | null {
 }
 
 function todayISO(): string {
-  // La fecha de trabajo de Victoria se basa en Guyane française (UTC-3),
-  // no en la zona UTC del servidor de Render ni en la zona dominicana.
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Cayenne",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  const d = new Date();
+  // America/Santo_Domingo ≈ UTC-4
+  const local = new Date(d.getTime() - 4 * 60 * 60 * 1000);
+  return local.toISOString().slice(0, 10);
 }
 
 function parseDateFromText(text: string): string | null {
@@ -185,99 +179,11 @@ async function fetchText(url: string, timeoutMs = 12000): Promise<string> {
   }
 }
 
-/** Fuentes autorizadas para la consulta previa. Se priorizan páginas oficiales. */
-export const SOURCES = [
-  "https://nylottery.ny.gov/es",
-  "https://floridalottery.com/es/games/winning-numbers",
-  "https://www.galottery.com/en-us/winning-numbers.html",
-  "https://www.lotteryusa.com/new-jersey/",
-  "https://enloteria.com/",
-  "https://loteriasdominicanas.com/",
-  // Fuentes dominicanas adicionales de respaldo
+const SOURCES = [
   "https://loterias.do/",
   "https://loterias.do/leidsa/",
   "https://www.nacionalloteria.com/republica-dominicana/resultados-leidsa.php",
 ];
-
-
-/** Consulta autorizada de EnLoteria. El token solo se usa en el servidor. */
-async function fetchEnLoteriaResults(date?: string): Promise<{ results: ScrapedResult[]; errors: string[] }> {
-  const token = process.env.ENLOTERIA_TOKEN?.trim();
-  if (!token) return { results: [], errors: ["EnLoteria: falta configurar ENLOTERIA_TOKEN en el servidor."] };
-
-  const results: ScrapedResult[] = [];
-  const errors: string[] = [];
-  const base = "https://enloteria.com/api/v1/events";
-  // Consultar desde medianoche de República Dominicana para no depender de
-  // /events/recent (que solo cubre los últimos cinco minutos).
-  const sinceTime = `${date || todayISO()}T00:00:00-04:00`;
-  let cursor: string | null = null;
-  let pages = 0;
-
-  try {
-    do {
-      const url = new URL(cursor ? `${base}` : `${base}`);
-      url.searchParams.set("limit", "500");
-      if (cursor) url.searchParams.set("since", cursor);
-      else url.searchParams.set("since_time", sinceTime);
-
-      const response = await fetch(url.toString(), {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-          "User-Agent": "BancaVictoria/1.0 (+https://enloteria.com)",
-        },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) {
-        const detail = response.status === 401 || response.status === 403
-          ? "token rechazado o sin autorización (HTTP " + response.status + ")"
-          : `HTTP ${response.status}`;
-        throw new Error(detail);
-      }
-
-      const payload = await response.json() as {
-        events?: Array<{ id?: string; type?: string; data?: { lottery?: { slug?: string; name?: string }; drawing?: { date?: string; numbers?: string[] } } }>;
-        has_more?: boolean;
-        next_cursor?: string;
-      };
-
-      for (const event of payload.events || []) {
-        if (event.type !== "drawing.published" && event.type !== "drawing.updated") continue;
-        const lottery = event.data?.lottery;
-        const drawing = event.data?.drawing;
-        const numbers = drawing?.numbers || [];
-        if (!lottery || !drawing?.date || numbers.length < 3) continue;
-        const drawingDate = String(drawing.date).slice(0, 10);
-        if (date && drawingDate !== date) continue;
-        const systemName = matchSystemName(`${lottery.name || ""} ${lottery.slug || ""}`);
-        if (!systemName) continue;
-        const first = pad2(String(numbers[0]));
-        const second = pad2(String(numbers[1]));
-        const third = pad2(String(numbers[2]));
-        if (!first || !second || !third) continue;
-        results.push({
-          systemName,
-          sourceName: lottery.name || lottery.slug || systemName,
-          firstPrize: first,
-          secondPrize: second,
-          thirdPrize: third,
-          date: drawingDate,
-          source: "EnLoteria API",
-          confidence: "high",
-        });
-      }
-
-      cursor = payload.has_more && payload.next_cursor ? payload.next_cursor : null;
-      pages += 1;
-    } while (cursor && pages < 10);
-
-    if (cursor) errors.push("EnLoteria: se alcanzó el límite de paginación; algunos eventos podrían quedar pendientes.");
-  } catch (error: any) {
-    errors.push(`EnLoteria API: ${error?.message || String(error)}`);
-  }
-  return { results, errors };
-}
 
 /**
  * Obtiene resultados de todas las fuentes configuradas.
@@ -290,33 +196,37 @@ export async function scrapeAllResults(opts?: {
   const errors: string[] = [];
   const bySystem = new Map<string, ScrapedResult>();
 
-  // EnLoteria es la fuente prioritaria cuando hay token configurado.
-  const api = await fetchEnLoteriaResults(opts?.date);
-  errors.push(...api.errors);
-  for (const result of api.results) {
-    if (opts?.onlySystemNames && !opts.onlySystemNames.includes(result.systemName)) continue;
-    bySystem.set(result.systemName, result);
-  }
-
-  for (const url of SOURCES) {
-    try {
-      const html = await fetchText(url);
-      const parsed = parseGenericHtml(html, url);
-      for (const r of parsed) {
-        if (opts?.onlySystemNames && !opts.onlySystemNames.includes(r.systemName)) continue;
-        // Preferir primera aparición (fuentes en orden de prioridad).
-        // No sustituir la fecha detectada por la fecha solicitada: eso podría
-        // etiquetar accidentalmente un resultado antiguo como resultado de hoy.
-        if (!bySystem.has(r.systemName)) bySystem.set(r.systemName, r);
+  // Consultar las fuentes en paralelo para que tres páginas lentas no sumen
+  // sus tiempos de espera. Se conserva el orden original al procesar respuestas.
+  const sourceResponses = await Promise.all(
+    SOURCES.map(async (url) => {
+      try {
+        return { url, html: await fetchText(url, 8000), error: null as string | null };
+      } catch (e: any) {
+        return { url, html: null, error: e?.message || String(e) };
       }
-    } catch (e: any) {
-      errors.push(`${url}: ${e?.message || String(e)}`);
+    })
+  );
+
+  for (const response of sourceResponses) {
+    if (response.error || response.html === null) {
+      errors.push(`${response.url}: ${response.error || "Sin respuesta"}`);
+      continue;
+    }
+    const parsed = parseGenericHtml(response.html, response.url);
+    for (const r of parsed) {
+      if (opts?.onlySystemNames && !opts.onlySystemNames.includes(r.systemName)) continue;
+      // Preferir primera aparición (fuentes en orden de prioridad)
+      if (!bySystem.has(r.systemName)) {
+        if (opts?.date) r.date = opts.date;
+        bySystem.set(r.systemName, r);
+      }
     }
   }
 
   // Si faltan loterías críticas y está instalado Playwright, intentar JS-render
   const missingCritical = (opts?.onlySystemNames || Object.keys(LOTTERY_ALIASES)).filter(
-    (n) => !bySystem.has(n) && /leidsa|nacional|loteka|real|gana|new york|new jersey|florida|georgia/i.test(n)
+    (n) => !bySystem.has(n) && /leidsa|nacional|loteka|real|gana/i.test(n)
   );
   if (missingCritical.length > 0) {
     try {
@@ -338,8 +248,8 @@ export async function scrapeAllResults(opts?: {
 }
 
 /**
- * Playwright se instala en la imagen Docker de producción. Se carga de forma
- * dinámica para que el bundle del backend no empaquete Chromium ni sus binarios.
+ * Playwright opcional: solo si está instalado `playwright` en node_modules.
+ * No es dependencia obligatoria; si no está, se ignora en silencio.
  */
 async function scrapeWithPlaywrightOptional(
   systemNames: string[]
@@ -348,49 +258,35 @@ async function scrapeWithPlaywrightOptional(
   const results: ScrapedResult[] = [];
   let playwright: any;
   try {
-    // @ts-ignore playwright se instala en Docker y se mantiene externo al bundle.
+    // @ts-ignore optional dependency
     playwright = await import("playwright");
-  } catch (error: any) {
-    return {
-      results,
-      errors: [`Playwright no está disponible en el servidor: ${error?.message || String(error)}. Comprueba el último despliegue Docker.`],
-    };
+  } catch {
+    return { results, errors: ["Playwright no instalado (opcional). Usa: npm i playwright && npx playwright install chromium"] };
   }
 
   let browser: any;
   try {
-    browser = await playwright.chromium.launch({
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage"],
-    });
-  } catch (error: any) {
-    return {
-      results,
-      errors: [`Playwright está instalado, pero Chromium no pudo iniciarse: ${error?.message || String(error)}. Revisa la instalación de Chromium en Docker.`],
-    };
+    browser = await playwright.chromium.launch({ headless: true });
+  } catch (e: any) {
+    return { results, errors: [`No se pudo iniciar Chromium: ${e?.message || String(e)}`] };
   }
-
   try {
-    const page = await browser.newPage({
-      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    });
-    page.setDefaultNavigationTimeout(30000);
-    page.setDefaultTimeout(10000);
-    for (const url of SOURCES) {
+    const page = await browser.newPage();
+    const urls = ["https://loterias.do/", "https://www.leidsa.com/"];
+    for (const url of urls) {
       try {
-        // networkidle suele bloquearse en páginas con analítica o conexiones vivas.
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
-        await page.waitForTimeout(1800);
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 10000 });
+        await page.waitForTimeout(800);
         const html = await page.content();
-        const parsed = parseGenericHtml(html, url + "#playwright");
+        const parsed = parseGenericHtml(html, url + "#pw");
         for (const r of parsed) {
           if (systemNames.length && !systemNames.includes(r.systemName)) continue;
           if (!results.some((x) => x.systemName === r.systemName)) {
-            results.push({ ...r, confidence: "medium", source: url + " (Playwright)" });
+            results.push({ ...r, confidence: "high", source: url + " (playwright)" });
           }
         }
       } catch (e: any) {
-        errors.push(`Playwright ${url}: ${e?.message || String(e)}`);
+        errors.push(`pw ${url}: ${e?.message || String(e)}`);
       }
     }
   } finally {
