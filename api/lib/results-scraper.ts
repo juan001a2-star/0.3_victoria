@@ -72,7 +72,11 @@ function pad2(n: string): string {
 function matchSystemName(sourceLabel: string): string | null {
   const n = normalize(sourceLabel);
   for (const [systemName, aliases] of Object.entries(LOTTERY_ALIASES)) {
-    if (aliases.some((a) => n.includes(a) || a.includes(n))) return systemName;
+    if (aliases.some((a) => {
+      const alias = normalize(a);
+      const tokens = alias.split(" ").filter(Boolean);
+      return n.includes(alias) || alias.includes(n) || (tokens.length > 1 && tokens.every((token) => n.split(" ").includes(token)));
+    })) return systemName;
     if (n === normalize(systemName)) return systemName;
   }
   return null;
@@ -185,6 +189,75 @@ const SOURCES = [
   "https://www.nacionalloteria.com/republica-dominicana/resultados-leidsa.php",
 ];
 
+/** Consulta EnLoteria mediante su API oficial. El token solo se lee en servidor. */
+async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: ScrapedResult[]; errors: string[] }> {
+  const token = process.env.ENLOTERIA_TOKEN?.trim();
+  if (!token) return { results: [], errors: ["EnLoteria: falta configurar ENLOTERIA_TOKEN en el entorno del servidor"] };
+
+  const results: ScrapedResult[] = [];
+  const errors: string[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  const base = "https://enloteria.com/api/v1";
+  try {
+    do {
+      const url = new URL(cursor ? `${base}/events` : `${base}/events`);
+      if (cursor) url.searchParams.set("since", cursor);
+      else url.searchParams.set("since_time", `${dateIso}T00:00:00Z`);
+      url.searchParams.set("limit", "500");
+      const response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "User-Agent": "BancaVictoria/1.0 (+https://zero-3-victoria.onrender.com)",
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) {
+        // Never include request headers or token in an error message.
+        throw new Error(`API respondió HTTP ${response.status}`);
+      }
+      const payload = await response.json() as {
+        events?: Array<{ id?: string; type?: string; data?: { lottery?: { name?: string; slug?: string; country?: string; url?: string }; drawing?: { date?: string; numbers?: string[] } } }>;
+        has_more?: boolean;
+        next_cursor?: string;
+      };
+      for (const event of payload.events || []) {
+        if (event.type === "drawing.deleted") continue;
+        if (event.type && !["drawing.published", "drawing.updated"].includes(event.type)) continue;
+        const lottery = event.data?.lottery;
+        const drawing = event.data?.drawing;
+        const nums = drawing?.numbers;
+        if (!lottery || !drawing || !Array.isArray(nums) || nums.length < 3) continue;
+        if (drawing.date && drawing.date !== dateIso) continue;
+        const label = `${lottery.name || ""} ${lottery.slug || ""}`.trim();
+        const systemName = matchSystemName(label);
+        if (!systemName) continue;
+        const firstPrize = pad2(String(nums[0]));
+        const secondPrize = pad2(String(nums[1]));
+        const thirdPrize = pad2(String(nums[2]));
+        if (!firstPrize || !secondPrize || !thirdPrize) continue;
+        results.push({
+          systemName,
+          sourceName: lottery.name || lottery.slug || "EnLoteria",
+          firstPrize,
+          secondPrize,
+          thirdPrize,
+          date: drawing.date || dateIso,
+          source: `EnLoteria (${lottery.country || "API"})`,
+          confidence: "high",
+        });
+      }
+      cursor = payload.has_more && payload.next_cursor ? payload.next_cursor : null;
+      pages++;
+    } while (cursor && pages < 10);
+    if (cursor) errors.push("EnLoteria: se alcanzó el límite de paginación; algunos eventos pueden quedar pendientes");
+  } catch (e: any) {
+    errors.push(`EnLoteria: ${e?.message || String(e)}`);
+  }
+  return { results, errors };
+}
+
 /**
  * Obtiene resultados de todas las fuentes configuradas.
  * Nunca lanza si una fuente falla; acumula lo que pueda.
@@ -195,6 +268,15 @@ export async function scrapeAllResults(opts?: {
 }): Promise<{ results: ScrapedResult[]; errors: string[]; scrapedAt: string }> {
   const errors: string[] = [];
   const bySystem = new Map<string, ScrapedResult>();
+  const requestedDate = opts?.date || todayISO();
+
+  // EnLoteria es una API independiente; se consulta en el servidor usando el token privado de Render.
+  const enlo = await fetchEnLoteriaResults(requestedDate);
+  errors.push(...enlo.errors);
+  for (const result of enlo.results) {
+    if (opts?.onlySystemNames && !opts.onlySystemNames.includes(result.systemName)) continue;
+    bySystem.set(result.systemName, result);
+  }
 
   // Consultar las fuentes en paralelo para que tres páginas lentas no sumen
   // sus tiempos de espera. Se conserva el orden original al procesar respuestas.
