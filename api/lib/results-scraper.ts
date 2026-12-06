@@ -24,8 +24,10 @@ export type ScrapedResult = {
 
 /** Mapeo: nombre en el sistema → posibles nombres/aliases en fuentes externas */
 export const LOTTERY_ALIASES: Record<string, string[]> = {
-  "Gana Mas": ["gana mas", "gana más", "nacional gana mas", "juega mas pega mas"],
-  Nacional: ["nacional", "loteria nacional", "lotería nacional", "nacional noche"],
+  "Gana Mas": ["nacional gana mas", "nacional gana más", "gana mas", "gana más", "juega mas pega mas"],
+  // En Victoria, el nombre "Nacional" representa el sorteo Nacional Noche.
+  // No usar alias genéricos que puedan absorber Gana Más.
+  Nacional: ["nacional noche", "loteria nacional noche", "lotería nacional noche", "nacional"],
   "Leídsa": ["leidsa", "leídsa", "quiniela pale", "quiniela palé", "pega 3 mas", "pega 3 más"],
   "Real Dia": ["real dia", "real día", "quiniela real", "loteria real dia"],
   "Real Noche": ["real noche", "quiniela real noche"],
@@ -71,13 +73,23 @@ function pad2(n: string): string {
 
 function matchSystemName(sourceLabel: string): string | null {
   const n = normalize(sourceLabel);
-  for (const [systemName, aliases] of Object.entries(LOTTERY_ALIASES)) {
-    if (aliases.some((a) => {
-      const alias = normalize(a);
-      const tokens = alias.split(" ").filter(Boolean);
-      return n.includes(alias) || alias.includes(n) || (tokens.length > 1 && tokens.every((token) => n.split(" ").includes(token)));
-    })) return systemName;
-    if (n === normalize(systemName)) return systemName;
+  if (!n) return null;
+
+  // Prioridad explícita: si el nombre contiene Gana Más, nunca clasificarlo
+  // como Nacional aunque también contenga la palabra "nacional".
+  if (/\b(gana mas|juega mas pega mas)\b/.test(n)) return "Gana Mas";
+
+  // Coincidencia por frase completa, ordenando los alias más específicos primero.
+  // Se evita alias.includes(n), que hacía que nombres cortos coincidieran
+  // accidentalmente con sorteos diferentes.
+  const candidates = Object.entries(LOTTERY_ALIASES)
+    .flatMap(([systemName, aliases]) => aliases.map((alias) => ({ systemName, alias: normalize(alias) })))
+    .sort((a, b) => b.alias.length - a.alias.length);
+
+  for (const candidate of candidates) {
+    if (!candidate.alias) continue;
+    const escaped = candidate.alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|\\s)${escaped}($|\\s)`).test(n)) return candidate.systemName;
   }
   return null;
 }
@@ -129,35 +141,51 @@ function parseGenericHtml(html: string, sourceUrl: string): ScrapedResult[] {
     .replace(/&nbsp;/g, " ")
     .replace(/\s+/g, " ");
 
-  // Buscar por cada alias conocido
+  // Buscar cada alias sobre texto normalizado. Se recorren todas las
+  // coincidencias, no solo la primera: "Nacional" también aparece dentro
+  // del nombre "Nacional Gana Más" en algunas páginas.
+  const searchable = normalize(clean);
   for (const [systemName, aliases] of Object.entries(LOTTERY_ALIASES)) {
+    if (results.some((r) => r.systemName === systemName)) continue;
+
     for (const alias of aliases) {
+      const normalizedAlias = normalize(alias);
+      if (!normalizedAlias) continue;
+      const escapedAlias = normalizedAlias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const re = new RegExp(
-        `${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^0-9]{0,40}(\\d{1,2})\\D{1,8}(\\d{1,2})\\D{1,8}(\\d{1,2})`,
-        "i"
+        `${escapedAlias}[^0-9]{0,40}(\\d{1,2})\\D{1,8}(\\d{1,2})\\D{1,8}(\\d{1,2})`,
+        "gi"
       );
-      const m = clean.match(re);
-      if (m) {
+
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(searchable)) !== null) {
+        // "Nacional Gana Más" es un sorteo distinto. No permitir que el
+        // alias corto "nacional" capture los números pertenecientes a Gana Más.
+        if (
+          systemName === "Nacional" &&
+          /nacional\s+(?:gana\s+mas|juega\s+mas\s+pega\s+mas)/i.test(m[0])
+        ) {
+          continue;
+        }
+
         const first = pad2(m[1]);
         const second = pad2(m[2]);
         const third = pad2(m[3]);
-        if (first && second && third) {
-          // Evitar duplicados del mismo systemName
-          if (!results.some((r) => r.systemName === systemName)) {
-            results.push({
-              systemName,
-              sourceName: alias,
-              firstPrize: first,
-              secondPrize: second,
-              thirdPrize: third,
-              date,
-              source: sourceUrl,
-              confidence: "medium",
-            });
-          }
-          break;
-        }
+        if (!first || !second || !third) continue;
+
+        results.push({
+          systemName,
+          sourceName: alias,
+          firstPrize: first,
+          secondPrize: second,
+          thirdPrize: third,
+          date,
+          source: sourceUrl,
+          confidence: "medium",
+        });
+        break;
       }
+      if (results.some((r) => r.systemName === systemName)) break;
     }
   }
 
@@ -229,7 +257,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         const drawing = event.data?.drawing;
         const nums = drawing?.numbers;
         if (!lottery || !drawing || !Array.isArray(nums) || nums.length < 3) continue;
-        if (drawing.date && drawing.date !== dateIso) continue;
+        if (drawing.date && String(drawing.date).slice(0, 10) !== dateIso) continue;
         const label = `${lottery.name || ""} ${lottery.slug || ""}`.trim();
         const systemName = matchSystemName(label);
         if (!systemName) continue;
@@ -300,7 +328,8 @@ export async function scrapeAllResults(opts?: {
       if (opts?.onlySystemNames && !opts.onlySystemNames.includes(r.systemName)) continue;
       // Preferir primera aparición (fuentes en orden de prioridad)
       if (!bySystem.has(r.systemName)) {
-        if (opts?.date) r.date = opts.date;
+        // Conservar la fecha detectada en la fuente. Nunca sustituirla por
+        // la fecha seleccionada en la interfaz: eso mostraba resultados de ayer como de hoy.
         bySystem.set(r.systemName, r);
       }
     }
