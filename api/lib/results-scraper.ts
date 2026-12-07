@@ -220,69 +220,160 @@ const SOURCES = [
 /** Consulta EnLoteria mediante su API oficial. El token solo se lee en servidor. */
 async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: ScrapedResult[]; errors: string[] }> {
   const token = process.env.ENLOTERIA_TOKEN?.trim();
-  if (!token) return { results: [], errors: ["EnLoteria: falta configurar ENLOTERIA_TOKEN en el entorno del servidor"] };
+  if (!token) {
+    const message = "EnLoteria: falta configurar ENLOTERIA_TOKEN en el entorno del servidor";
+    console.warn(`[results-scraper] ${message}`);
+    return { results: [], errors: [message] };
+  }
 
   const results: ScrapedResult[] = [];
   const errors: string[] = [];
+  const base = "https://enloteria.com/api/v1";
+  const seenEventIds = new Set<string>();
   let cursor: string | null = null;
   let pages = 0;
-  const base = "https://enloteria.com/api/v1";
+  let totalEvents = 0;
+  let ignoredWrongDate = 0;
+  let ignoredUnmapped = 0;
+  let ignoredInvalidNumbers = 0;
+  let ignoredEventTypes = 0;
+  let lastCursor: string | null = null;
+
+  // EnLoteria interpreta since_time como ISO-8601. Los sorteos dominicanos
+  // usan hora local UTC-4: iniciar a medianoche UTC omite las primeras
+  // cuatro horas del día seleccionado en República Dominicana.
+  const sinceTime = `${dateIso}T00:00:00-04:00`;
+
   try {
     do {
-      const url = new URL(cursor ? `${base}/events` : `${base}/events`);
+      const url = new URL(`${base}/events`);
       if (cursor) url.searchParams.set("since", cursor);
-      else url.searchParams.set("since_time", `${dateIso}T00:00:00Z`);
+      else url.searchParams.set("since_time", sinceTime);
       url.searchParams.set("limit", "500");
+
       const response = await fetch(url, {
         headers: {
           Authorization: `Bearer ${token}`,
           "User-Agent": "BancaVictoria/1.0 (+https://zero-3-victoria.onrender.com)",
           Accept: "application/json",
         },
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
+
       if (!response.ok) {
-        // Never include request headers or token in an error message.
-        throw new Error(`API respondió HTTP ${response.status}`);
+        // El cuerpo puede contener detalles útiles del proveedor; nunca registrar
+        // cabeceras, URL con credenciales ni el valor del token.
+        const body = (await response.text()).slice(0, 300).replace(/\s+/g, " ");
+        throw new Error(`API respondió HTTP ${response.status}${body ? `: ${body}` : ""}`);
       }
+
       const payload = await response.json() as {
-        events?: Array<{ id?: string; type?: string; data?: { lottery?: { name?: string; slug?: string; country?: string; url?: string }; drawing?: { date?: string; numbers?: string[] } } }>;
+        events?: Array<{
+          id?: string;
+          type?: string;
+          data?: {
+            lottery?: { id?: number; name?: string; slug?: string; country?: string; url?: string };
+            drawing?: { id?: number; date?: string; numbers?: Array<string | number> };
+          };
+        }>;
         has_more?: boolean;
         next_cursor?: string;
+        server_time?: string;
       };
-      for (const event of payload.events || []) {
-        if (event.type === "drawing.deleted") continue;
-        if (event.type && !["drawing.published", "drawing.updated"].includes(event.type)) continue;
+
+      if (!Array.isArray(payload.events)) {
+        throw new Error("respuesta inválida: no contiene una lista events");
+      }
+
+      totalEvents += payload.events.length;
+      for (const event of payload.events) {
+        if (event.id) {
+          if (seenEventIds.has(event.id)) continue;
+          seenEventIds.add(event.id);
+        }
+
+        if (event.type === "drawing.deleted") {
+          ignoredEventTypes++;
+          continue;
+        }
+        if (event.type && !["drawing.published", "drawing.updated"].includes(event.type)) {
+          ignoredEventTypes++;
+          continue;
+        }
+
         const lottery = event.data?.lottery;
         const drawing = event.data?.drawing;
         const nums = drawing?.numbers;
-        if (!lottery || !drawing || !Array.isArray(nums) || nums.length < 3) continue;
-        if (drawing.date && String(drawing.date).slice(0, 10) !== dateIso) continue;
+        if (!lottery || !drawing || !Array.isArray(nums) || nums.length < 3) {
+          ignoredInvalidNumbers++;
+          continue;
+        }
+
+        const drawingDate = String(drawing.date || "").slice(0, 10);
+        if (drawingDate !== dateIso) {
+          ignoredWrongDate++;
+          continue;
+        }
+
         const label = `${lottery.name || ""} ${lottery.slug || ""}`.trim();
         const systemName = matchSystemName(label);
-        if (!systemName) continue;
+        if (!systemName) {
+          ignoredUnmapped++;
+          continue;
+        }
+
         const firstPrize = pad2(String(nums[0]));
         const secondPrize = pad2(String(nums[1]));
         const thirdPrize = pad2(String(nums[2]));
-        if (!firstPrize || !secondPrize || !thirdPrize) continue;
+        if (!firstPrize || !secondPrize || !thirdPrize) {
+          ignoredInvalidNumbers++;
+          continue;
+        }
+
         results.push({
           systemName,
           sourceName: lottery.name || lottery.slug || "EnLoteria",
           firstPrize,
           secondPrize,
           thirdPrize,
-          date: drawing.date || dateIso,
+          date: drawingDate,
           source: `EnLoteria (${lottery.country || "API"})`,
           confidence: "high",
         });
       }
-      cursor = payload.has_more && payload.next_cursor ? payload.next_cursor : null;
+
+      const next = payload.has_more && payload.next_cursor ? String(payload.next_cursor) : null;
+      if (next && (next === cursor || next === lastCursor)) {
+        errors.push("EnLoteria: el cursor de paginación se repitió; se detuvo para evitar un bucle");
+        cursor = null;
+        break;
+      }
+      lastCursor = cursor;
+      cursor = next;
       pages++;
     } while (cursor && pages < 10);
-    if (cursor) errors.push("EnLoteria: se alcanzó el límite de paginación; algunos eventos pueden quedar pendientes");
+
+    if (cursor) errors.push("EnLoteria: se alcanzó el límite de 10 páginas; algunos eventos pueden quedar pendientes");
+
+    console.info(
+      `[results-scraper] EnLoteria ${dateIso}: pages=${pages}, events=${totalEvents}, ` +
+      `mapped=${results.length}, wrongDate=${ignoredWrongDate}, unmapped=${ignoredUnmapped}, ` +
+      `invalid=${ignoredInvalidNumbers}, ignoredTypes=${ignoredEventTypes}`
+    );
+    if (totalEvents === 0) {
+      errors.push(`EnLoteria: la API respondió correctamente, pero no devolvió eventos para consultar desde ${sinceTime}`);
+    } else if (results.length === 0) {
+      errors.push(
+        `EnLoteria: devolvió ${totalEvents} eventos, pero ninguno pudo asignarse a las loterías de Victoria para ${dateIso} ` +
+        `(fuera de fecha: ${ignoredWrongDate}; sin alias: ${ignoredUnmapped}; números inválidos: ${ignoredInvalidNumbers})`
+      );
+    }
   } catch (e: any) {
-    errors.push(`EnLoteria: ${e?.message || String(e)}`);
+    const message = `EnLoteria: ${e?.message || String(e)}`;
+    errors.push(message);
+    console.error(`[results-scraper] ${message}`);
   }
+
   return { results, errors };
 }
 
