@@ -1,3 +1,9 @@
+import type { Browser } from "playwright";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Scraper de resultados de loterías para Banca Victoria.
  *
@@ -16,6 +22,9 @@ export type ScrapedResult = {
   firstPrize: string;
   secondPrize: string;
   thirdPrize: string;
+  /** Resultados originales de juegos Pick-3 / Pick-4, cuando la fuente los ofrece. */
+  pick3Number?: string;
+  pick4Number?: string;
   /** YYYY-MM-DD */
   date: string;
   source: string;
@@ -31,10 +40,12 @@ export const LOTTERY_ALIASES: Record<string, string[]> = {
   "Leídsa": ["leidsa", "leídsa", "quiniela pale", "quiniela palé", "pega 3 mas", "pega 3 más"],
   "Real Dia": ["real dia", "real día", "quiniela real", "loteria real dia"],
   "Real Noche": ["real noche", "quiniela real noche"],
-  "Florida Dia": ["florida dia", "florida día", "florida mid-day", "florida midday"],
+  "Florida Dia": ["florida dia", "florida día", "florida day", "florida mid-day", "florida midday"],
   "Florida Noche": ["florida noche", "florida evening", "florida night"],
   "New Jersey Dia": ["new jersey dia", "new jersey día", "nj mid-day", "jersey mid"],
   "New Jersey Noche": ["new jersey noche", "nj evening", "jersey evening"],
+  "New York Dia": ["new york dia", "new york día", "new york midday"],
+  "New York Noche": ["new york noche", "new york evening", "new york night"],
   "Georgia Dia": ["georgia dia", "georgia día", "georgia mid-day"],
   "Georgia Tarde": ["georgia tarde", "georgia evening", "georgia night"],
   "Primera Día": ["primera dia", "primera día", "la primera dia", "quiniela la primera"],
@@ -68,7 +79,8 @@ function normalize(s: string): string {
 function pad2(n: string): string {
   const digits = n.replace(/\D/g, "");
   if (!digits) return "";
-  return digits.padStart(2, "0").slice(-2);
+  // Rellenar solo números cortos; nunca truncar resultados de 3 o 4 cifras.
+  return digits.padStart(2, "0");
 }
 
 function matchSystemName(sourceLabel: string): string | null {
@@ -95,43 +107,70 @@ function matchSystemName(sourceLabel: string): string | null {
 }
 
 function todayISO(): string {
-  const d = new Date();
-  // America/Santo_Domingo ≈ UTC-4
-  const local = new Date(d.getTime() - 4 * 60 * 60 * 1000);
-  return local.toISOString().slice(0, 10);
+  // El calendario de Victoria usa la fecha local de Guayana Francesa.
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Cayenne",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values: Record<string, string> = {};
+  for (const part of parts) values[part.type] = part.value;
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function extractDatesFromText(text: string): string[] {
+  const found = new Set<string>();
+  const numeric = /\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/g;
+  for (const match of text.matchAll(numeric)) {
+    const [, dd, mm, yyyy] = match;
+    const day = Number(dd), month = Number(mm);
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+      found.add(`${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`);
+    }
+  }
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
+  for (const match of text.matchAll(iso)) found.add(match[0]);
+
+  const months: Record<string, string> = {
+    jan: "01", january: "01", enero: "01", ene: "01",
+    feb: "02", february: "02", febrero: "02",
+    mar: "03", march: "03", marzo: "03",
+    apr: "04", april: "04", abril: "04", abr: "04",
+    may: "05", mayo: "05",
+    jun: "06", june: "06", junio: "06",
+    jul: "07", july: "07", julio: "07",
+    aug: "08", august: "08", agosto: "08", ago: "08",
+    sep: "09", sept: "09", september: "09", septiembre: "09", setiembre: "09",
+    oct: "10", october: "10", octubre: "10",
+    nov: "11", november: "11", noviembre: "11",
+    dec: "12", december: "12", diciembre: "12", dic: "12",
+  };
+  const normalized = normalize(text);
+  // Español: 18 de nov de 2026
+  const spanish = /\b(\d{1,2})\s+de\s+([a-z]+)\s+(?:de\s+)?(\d{4})\b/g;
+  for (const match of normalized.matchAll(spanish)) {
+    if (months[match[2]]) found.add(`${match[3]}-${months[match[2]]}-${match[1].padStart(2, "0")}`);
+  }
+  // Inglés: Dec 05, 2026
+  const english = /\b([a-z]+)\s+(\d{1,2}),?\s+(\d{4})\b/g;
+  for (const match of normalized.matchAll(english)) {
+    if (months[match[1]]) found.add(`${match[3]}-${months[match[1]]}-${match[2].padStart(2, "0")}`);
+  }
+  return Array.from(found);
 }
 
 function parseDateFromText(text: string): string | null {
-  // dd-mm-yyyy or dd/mm/yyyy
-  const m1 = text.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-  if (m1) {
-    const [, dd, mm, yyyy] = m1;
-    return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
-  }
-  // yyyy-mm-dd
-  const m2 = text.match(/(\d{4})-(\d{2})-(\d{2})/);
-  if (m2) return m2[0];
-  return null;
+  return extractDatesFromText(text)[0] || null;
 }
 
-/** Extrae trios de números (00-99) de un bloque de texto */
-function extractTriple(text: string): [string, string, string] | null {
-  const nums = text.match(/\b\d{1,2}\b/g);
-  if (!nums || nums.length < 3) return null;
-  const a = pad2(nums[0]);
-  const b = pad2(nums[1]);
-  const c = pad2(nums[2]);
-  if (!a || !b || !c) return null;
-  return [a, b, c];
-}
 
 /**
  * Parseo genérico de HTML: busca secciones con nombres de lotería
  * y los 3 números siguientes.
  */
-function parseGenericHtml(html: string, sourceUrl: string): ScrapedResult[] {
+function parseGenericHtml(html: string, sourceUrl: string, requestedDate: string): ScrapedResult[] {
   const results: ScrapedResult[] = [];
-  const date = parseDateFromText(html) || todayISO();
 
   // Quitar scripts/styles
   const clean = html
@@ -145,6 +184,13 @@ function parseGenericHtml(html: string, sourceUrl: string): ScrapedResult[] {
   // coincidencias, no solo la primera: "Nacional" también aparece dentro
   // del nombre "Nacional Gana Más" en algunas páginas.
   const searchable = normalize(clean);
+  // Algunas páginas mezclan resultados de hoy y de ayer. Si hay más de una
+  // fecha visible, no usar esa página para importar automáticamente: evita
+  // adjudicar el sorteo nocturno anterior al día seleccionado.
+  const pageDates = extractDatesFromText(clean);
+  if (pageDates.length !== 1 || pageDates[0] !== requestedDate) return results;
+  const resultDate = pageDates[0];
+
   for (const [systemName, aliases] of Object.entries(LOTTERY_ALIASES)) {
     if (results.some((r) => r.systemName === systemName)) continue;
 
@@ -153,12 +199,16 @@ function parseGenericHtml(html: string, sourceUrl: string): ScrapedResult[] {
       if (!normalizedAlias) continue;
       const escapedAlias = normalizedAlias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const re = new RegExp(
-        `${escapedAlias}[^0-9]{0,40}(\\d{1,2})\\D{1,8}(\\d{1,2})\\D{1,8}(\\d{1,2})`,
+        `${escapedAlias}[^0-9]{0,40}\\b(\\d{1,2})\\b\\D{1,8}\\b(\\d{1,2})\\b\\D{1,8}\\b(\\d{1,2})\\b`,
         "gi"
       );
 
       let m: RegExpExecArray | null;
       while ((m = re.exec(searchable)) !== null) {
+        // Si la coincidencia misma contiene una fecha, sus dígitos podrían
+        // haberse confundido con los premios.
+        if (parseDateFromText(m[0])) continue;
+
         // "Nacional Gana Más" es un sorteo distinto. No permitir que el
         // alias corto "nacional" capture los números pertenecientes a Gana Más.
         if (
@@ -179,7 +229,7 @@ function parseGenericHtml(html: string, sourceUrl: string): ScrapedResult[] {
           firstPrize: first,
           secondPrize: second,
           thirdPrize: third,
-          date,
+          date: resultDate,
           source: sourceUrl,
           confidence: "medium",
         });
@@ -212,10 +262,54 @@ async function fetchText(url: string, timeoutMs = 12000): Promise<string> {
 }
 
 const SOURCES = [
+  // Fuentes dominicanas existentes: se conservan.
   "https://loterias.do/",
   "https://loterias.do/leidsa/",
   "https://www.nacionalloteria.com/republica-dominicana/resultados-leidsa.php",
+  // Fuentes adicionales solicitadas.
+  "https://nylottery.ny.gov/es",
+  "https://nylottery.ny.gov/es/live-drawings/",
+  "https://floridalottery.com/es/games/winning-numbers",
+  "https://www.lotteryusa.com/new-jersey/",
+  "https://www.galottery.com/en-us/winning-numbers.html",
+  "https://enloteria.com/",
+  "https://loteriasdominicanas.com/",
 ];
+
+/** Identifica Pick-3/Pick-4 y la sesión dentro de los nombres de juegos de EE. UU. */
+export function identifyPickGame(label: string): { systemName: string; game: "pick3" | "pick4" } | null {
+  const n = normalize(label);
+  let state = "";
+  if (/\b(new york|ny lottery|ny)\b/.test(n)) state = "New York";
+  else if (/\b(new jersey|nj lottery|nj)\b/.test(n)) state = "New Jersey";
+  else if (/\b(florida)\b/.test(n)) state = "Florida";
+  else if (/\b(georgia)\b/.test(n)) state = "Georgia";
+  if (!state) return null;
+
+  const isPick3 = /\b(pick\s*[- ]?3|cash\s*3)\b/.test(n) ||
+    (state === "New York" && /\bnumbers\b/.test(n));
+  const isPick4 = /\b(pick\s*[- ]?4|win\s*4|cash\s*4)\b/.test(n);
+  const game = isPick3 ? "pick3" : isPick4 ? "pick4" : null;
+  if (!game) return null;
+
+  const session = /\b(midday|mid day|day|noon)\b/.test(n)
+    ? "Dia"
+    : /\b(evening|night|eve|pm)\b/.test(n)
+      ? (state === "Georgia" ? "Tarde" : "Noche")
+      : "";
+  if (!session) return null;
+  return { systemName: `${state} ${session}`, game };
+}
+
+export function extractExactGameNumber(numbers: Array<string | number>, length: 3 | 4): string | null {
+  for (const raw of numbers) {
+    const digits = String(raw).replace(/\D/g, "");
+    if (digits.length === length) return digits;
+  }
+  // Algunas APIs entregan cada cifra como elemento separado: [8, 9, 2].
+  const joined = numbers.map((raw) => String(raw).replace(/\D/g, "")).join("");
+  return joined.length === length ? joined : null;
+}
 
 /** Consulta EnLoteria mediante su API oficial. El token solo se lee en servidor. */
 async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: ScrapedResult[]; errors: string[] }> {
@@ -226,7 +320,8 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
     return { results: [], errors: [message] };
   }
 
-  const results: ScrapedResult[] = [];
+  const resultsByDrawing = new Map<string, ScrapedResult>();
+  const pickGames = new Map<string, { systemName: string; date: string; pick3Number?: string; pick4Number?: string; sourceName: string }>();
   const errors: string[] = [];
   const base = "https://enloteria.com/api/v1";
   const seenEventIds = new Set<string>();
@@ -237,12 +332,14 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
   let ignoredUnmapped = 0;
   let ignoredInvalidNumbers = 0;
   let ignoredEventTypes = 0;
+  let ignoredTestEvents = 0;
+  let deletedDrawings = 0;
+  const unmappedLabels = new Set<string>();
   let lastCursor: string | null = null;
 
-  // EnLoteria interpreta since_time como ISO-8601. Los sorteos dominicanos
-  // usan hora local UTC-4: iniciar a medianoche UTC omite las primeras
-  // cuatro horas del día seleccionado en República Dominicana.
-  const sinceTime = `${dateIso}T00:00:00-04:00`;
+  // La fecha que selecciona Victoria es la fecha local de Guayana (UTC-3).
+  // Se consulta desde esa medianoche y luego se filtra por drawing.date exacta.
+  const sinceTime = `${dateIso}T00:00:00-03:00`;
 
   try {
     do {
@@ -271,6 +368,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         events?: Array<{
           id?: string;
           type?: string;
+          test?: boolean;
           data?: {
             lottery?: { id?: number; name?: string; slug?: string; country?: string; url?: string };
             drawing?: { id?: number; date?: string; numbers?: Array<string | number> };
@@ -292,8 +390,18 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
           seenEventIds.add(event.id);
         }
 
+        if (event.test === true) {
+          ignoredTestEvents++;
+          continue;
+        }
         if (event.type === "drawing.deleted") {
-          ignoredEventTypes++;
+          const deletedId = event.data?.drawing?.id;
+          if (deletedId !== undefined && deletedId !== null) {
+            resultsByDrawing.delete(String(deletedId));
+            deletedDrawings++;
+          } else {
+            ignoredEventTypes++;
+          }
           continue;
         }
         if (event.type && !["drawing.published", "drawing.updated"].includes(event.type)) {
@@ -304,7 +412,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         const lottery = event.data?.lottery;
         const drawing = event.data?.drawing;
         const nums = drawing?.numbers;
-        if (!lottery || !drawing || !Array.isArray(nums) || nums.length < 3) {
+        if (!lottery || !drawing || !Array.isArray(nums) || nums.length < 1) {
           ignoredInvalidNumbers++;
           continue;
         }
@@ -316,12 +424,36 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         }
 
         const label = `${lottery.name || ""} ${lottery.slug || ""}`.trim();
-        const systemName = matchSystemName(label);
-        if (!systemName) {
-          ignoredUnmapped++;
+        const pickGame = identifyPickGame(label);
+        if (pickGame) {
+          const gameNumber = extractExactGameNumber(nums, pickGame.game === "pick3" ? 3 : 4);
+          if (!gameNumber) {
+            ignoredInvalidNumbers++;
+            continue;
+          }
+          const gameKey = `${pickGame.systemName}:${drawingDate}`;
+          const current = pickGames.get(gameKey) || {
+            systemName: pickGame.systemName,
+            date: drawingDate,
+            sourceName: lottery.name || lottery.slug || "EnLoteria",
+          };
+          if (pickGame.game === "pick3") current.pick3Number = gameNumber;
+          else current.pick4Number = gameNumber;
+          pickGames.set(gameKey, current);
           continue;
         }
 
+        const systemName = matchSystemName(label);
+        if (!systemName) {
+          ignoredUnmapped++;
+          if (label) unmappedLabels.add(label);
+          continue;
+        }
+
+        if (nums.length < 3) {
+          ignoredInvalidNumbers++;
+          continue;
+        }
         const firstPrize = pad2(String(nums[0]));
         const secondPrize = pad2(String(nums[1]));
         const thirdPrize = pad2(String(nums[2]));
@@ -330,7 +462,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
           continue;
         }
 
-        results.push({
+        const result: ScrapedResult = {
           systemName,
           sourceName: lottery.name || lottery.slug || "EnLoteria",
           firstPrize,
@@ -339,7 +471,12 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
           date: drawingDate,
           source: `EnLoteria (${lottery.country || "API"})`,
           confidence: "high",
-        });
+        };
+        // drawing.updated reemplaza el resultado anterior del mismo sorteo.
+        const drawingKey = drawing.id !== undefined
+          ? String(drawing.id)
+          : `${systemName}:${drawingDate}`;
+        resultsByDrawing.set(drawingKey, result);
       }
 
       const next = payload.has_more && payload.next_cursor ? String(payload.next_cursor) : null;
@@ -357,24 +494,48 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
 
     console.info(
       `[results-scraper] EnLoteria ${dateIso}: pages=${pages}, events=${totalEvents}, ` +
-      `mapped=${results.length}, wrongDate=${ignoredWrongDate}, unmapped=${ignoredUnmapped}, ` +
-      `invalid=${ignoredInvalidNumbers}, ignoredTypes=${ignoredEventTypes}`
+      `mapped=${resultsByDrawing.size}, wrongDate=${ignoredWrongDate}, unmapped=${ignoredUnmapped}, ` +
+      `invalid=${ignoredInvalidNumbers}, ignoredTypes=${ignoredEventTypes}, ` +
+      `test=${ignoredTestEvents}, deleted=${deletedDrawings}, ` +
+      `unmappedLabels=${Array.from(unmappedLabels).slice(0, 20).join(" | ") || "none"}`
     );
     if (totalEvents === 0) {
       errors.push(`EnLoteria: la API respondió correctamente, pero no devolvió eventos para consultar desde ${sinceTime}`);
-    } else if (results.length === 0) {
+    } else if (resultsByDrawing.size === 0) {
       errors.push(
         `EnLoteria: devolvió ${totalEvents} eventos, pero ninguno pudo asignarse a las loterías de Victoria para ${dateIso} ` +
         `(fuera de fecha: ${ignoredWrongDate}; sin alias: ${ignoredUnmapped}; números inválidos: ${ignoredInvalidNumbers})`
       );
     }
-  } catch (e: any) {
-    const message = `EnLoteria: ${e?.message || String(e)}`;
+  } catch (e: unknown) {
+    const message = `EnLoteria: ${errorMessage(e)}`;
     errors.push(message);
     console.error(`[results-scraper] ${message}`);
   }
 
-  return { results, errors };
+  // Combinar juegos separados de Pick-3 y Pick-4 del mismo sorteo y fecha:
+  // Pick-3 892 -> primer premio 92; Pick-4 4582 -> segundo 45 y tercero 82.
+  for (const game of pickGames.values()) {
+    if (!game.pick3Number || !game.pick4Number) {
+      errors.push(`${game.systemName}: falta Pick-3 o Pick-4 para completar los tres premios del ${game.date}`);
+      continue;
+    }
+    const result: ScrapedResult = {
+      systemName: game.systemName,
+      sourceName: game.sourceName,
+      firstPrize: game.pick3Number.slice(-2),
+      secondPrize: game.pick4Number.slice(0, 2),
+      thirdPrize: game.pick4Number.slice(2, 4),
+      pick3Number: game.pick3Number,
+      pick4Number: game.pick4Number,
+      date: game.date,
+      source: "EnLoteria (Pick-3 + Pick-4)",
+      confidence: "high",
+    };
+    resultsByDrawing.set(`combined:${game.systemName}:${game.date}`, result);
+  }
+
+  return { results: Array.from(resultsByDrawing.values()), errors };
 }
 
 /**
@@ -397,14 +558,14 @@ export async function scrapeAllResults(opts?: {
     bySystem.set(result.systemName, result);
   }
 
-  // Consultar las fuentes en paralelo para que tres páginas lentas no sumen
+  // Consultar las fuentes en paralelo para que varias páginas lentas no sumen
   // sus tiempos de espera. Se conserva el orden original al procesar respuestas.
   const sourceResponses = await Promise.all(
     SOURCES.map(async (url) => {
       try {
         return { url, html: await fetchText(url, 8000), error: null as string | null };
-      } catch (e: any) {
-        return { url, html: null, error: e?.message || String(e) };
+      } catch (e: unknown) {
+        return { url, html: null, error: errorMessage(e) };
       }
     })
   );
@@ -414,7 +575,7 @@ export async function scrapeAllResults(opts?: {
       errors.push(`${response.url}: ${response.error || "Sin respuesta"}`);
       continue;
     }
-    const parsed = parseGenericHtml(response.html, response.url);
+    const parsed = parseGenericHtml(response.html, response.url, requestedDate);
     for (const r of parsed) {
       if (opts?.onlySystemNames && !opts.onlySystemNames.includes(r.systemName)) continue;
       // Preferir primera aparición (fuentes en orden de prioridad)
@@ -428,17 +589,17 @@ export async function scrapeAllResults(opts?: {
 
   // Si faltan loterías críticas y está instalado Playwright, intentar JS-render
   const missingCritical = (opts?.onlySystemNames || Object.keys(LOTTERY_ALIASES)).filter(
-    (n) => !bySystem.has(n) && /leidsa|nacional|loteka|real|gana/i.test(n)
+    (n) => !bySystem.has(n) && /leidsa|nacional|loteka|real|gana|florida|jersey|georgia|new york/i.test(n)
   );
   if (missingCritical.length > 0) {
     try {
-      const pw = await scrapeWithPlaywrightOptional(missingCritical);
+      const pw = await scrapeWithPlaywrightOptional(missingCritical, requestedDate);
       for (const r of pw.results) {
         if (!bySystem.has(r.systemName)) bySystem.set(r.systemName, r);
       }
       errors.push(...pw.errors);
-    } catch (e: any) {
-      errors.push(`playwright: ${e?.message || String(e)}`);
+    } catch (e: unknown) {
+      errors.push(`playwright: ${errorMessage(e)}`);
     }
   }
 
@@ -454,41 +615,44 @@ export async function scrapeAllResults(opts?: {
  * No es dependencia obligatoria; si no está, se ignora en silencio.
  */
 async function scrapeWithPlaywrightOptional(
-  systemNames: string[]
+  systemNames: string[],
+  requestedDate: string
 ): Promise<{ results: ScrapedResult[]; errors: string[] }> {
   const errors: string[] = [];
   const results: ScrapedResult[] = [];
-  let playwright: any;
+  let browser: Browser;
   try {
-    // @ts-ignore optional dependency
-    playwright = await import("playwright");
-  } catch {
-    return { results, errors: ["Playwright no instalado (opcional). Usa: npm i playwright && npx playwright install chromium"] };
+    const playwright = await import("playwright");
+    browser = await playwright.chromium.launch({ headless: true });
+  } catch (e: unknown) {
+    return { results, errors: [`No se pudo iniciar Playwright/Chromium: ${errorMessage(e)}`] };
   }
 
-  let browser: any;
-  try {
-    browser = await playwright.chromium.launch({ headless: true });
-  } catch (e: any) {
-    return { results, errors: [`No se pudo iniciar Chromium: ${e?.message || String(e)}`] };
-  }
   try {
     const page = await browser.newPage();
-    const urls = ["https://loterias.do/", "https://www.leidsa.com/"];
+    const urls: string[] = [];
+    if (systemNames.some((n) => /leidsa|nacional|loteka|real|gana|primera|suerte|lotedom|king|anguila|haiti/i.test(n))) {
+      urls.push("https://loterias.do/", "https://www.leidsa.com/", "https://loteriasdominicanas.com/");
+    }
+    if (systemNames.some((n) => /new york/i.test(n))) urls.push("https://nylottery.ny.gov/es/live-drawings/");
+    if (systemNames.some((n) => /florida/i.test(n))) urls.push("https://floridalottery.com/es/games/winning-numbers");
+    if (systemNames.some((n) => /new jersey/i.test(n))) urls.push("https://www.lotteryusa.com/new-jersey/");
+    if (systemNames.some((n) => /georgia/i.test(n))) urls.push("https://www.galottery.com/en-us/winning-numbers.html");
+
     for (const url of urls) {
       try {
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 10000 });
-        await page.waitForTimeout(800);
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 7000 });
+        await page.waitForTimeout(400);
         const html = await page.content();
-        const parsed = parseGenericHtml(html, url + "#pw");
+        const parsed = parseGenericHtml(html, url + "#pw", requestedDate);
         for (const r of parsed) {
           if (systemNames.length && !systemNames.includes(r.systemName)) continue;
           if (!results.some((x) => x.systemName === r.systemName)) {
             results.push({ ...r, confidence: "high", source: url + " (playwright)" });
           }
         }
-      } catch (e: any) {
-        errors.push(`pw ${url}: ${e?.message || String(e)}`);
+      } catch (e: unknown) {
+        errors.push(`pw ${url}: ${errorMessage(e)}`);
       }
     }
   } finally {

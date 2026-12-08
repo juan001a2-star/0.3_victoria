@@ -1,0 +1,33 @@
+BANCA VICTORIA - CORRECCION PICK-3 / PICK-4 Y PREMIOS
+
+ARCHIVOS INCLUIDOS (copiar dentro de la carpeta app y aceptar reemplazo):
+- api/lib/results-scraper.ts
+- api/results-router.ts
+- api/winner-router.ts
+- db/schema.ts
+- db/ensure-schema.ts
+- src/sections/AdminPanel.tsx
+- src/sections/SorteosScreen.tsx
+- src/sections/VenderScreen.tsx
+
+REGLAS IMPLEMENTADAS
+1. Pick-3: conserva el resultado completo de 3 cifras. Ejemplo 892. Sus dos últimas cifras (92) forman el primer premio de dos cifras.
+2. Pick-4: conserva el resultado completo de 4 cifras. Ejemplo 4582. Las dos primeras cifras (45) forman el segundo premio y las dos últimas (82) el tercer premio.
+3. Tripleta: se forma en el orden de los premios: primero + segundo + tercero. Ejemplo 92 + 45 + 82 = 924582.
+4. Para calcular premios, 3 Cifras compara exactamente con el resultado Pick-3; 4 Cifras compara exactamente con Pick-4; Tripleta compara los tres premios en el orden indicado.
+5. En la pantalla del vendedor, 3 Cifras y 4 Cifras solo aparecen para los sorteos de Nueva York, Nueva Jersey, Florida y Georgia, que tienen esos juegos. Además, el servidor valida cada jugada por lotería, incluso cuando se seleccionan varias loterías a la vez.
+6. La vista previa muestra los números originales Pick-3 y Pick-4 y los conserva en el resultado guardado.
+7. La base de datos añade pick3_number y pick4_number. El arranque de Render las crea con IF NOT EXISTS; no borra los resultados antiguos.
+8. El importador solo combina Pick-3 y Pick-4 cuando puede identificar ambos juegos para el mismo sorteo y la misma fecha. Si falta uno, no inventa el número que falta ni crea una tripleta falsa.
+
+IMPORTANTE SOBRE LAS FUENTES
+La detección estructurada de juegos Pick-3/Pick-4 se hace a partir de eventos de EnLoteria, identificando el nombre del juego y la sesión (día/noche). Las otras páginas continúan como fuentes auxiliares para resultados que su formato permite reconocer. Si EnLoteria no entrega ambos juegos, el importador lo indicará y no completará números por su cuenta.
+
+INSTALACION
+1. Haz una copia de seguridad de tu carpeta app.
+2. Extrae este ZIP directamente dentro de app y acepta reemplazar los archivos indicados.
+3. Abre PowerShell en la carpeta app.
+4. Ejecuta: npm.cmd run build
+5. Si termina correctamente, comparte el resultado antes de hacer git add / commit / push.
+
+No reemplaces la carpeta app completa. No borres node_modules. No cambies ENLOTERIA_TOKEN ni compartas su valor.

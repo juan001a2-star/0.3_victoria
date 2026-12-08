@@ -54,6 +54,14 @@ function getMinutesRemaining(lottery: Lottery): number | null {
   return diff > 0 ? diff : null;
 }
 
+// Capacidades confirmadas por tipo de juego para las loterías estatales de EE. UU.
+// No se habilitan 3/4 cifras en otras loterías por similitud de nombre: debe existir Pick-3/Pick-4.
+function lotterySupportsPickGame(lotteryName: string, game: "pick3" | "pick4"): boolean {
+  const name = lotteryName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const isSupportedState = /new york|new jersey|florida|georgia/.test(name);
+  return isSupportedState && (game === "pick3" || game === "pick4");
+}
+
 function migrateLottery(lottery: any): Lottery {
   let schedule = lottery.schedule;
   if (typeof schedule === "string") {
@@ -127,6 +135,13 @@ export default function VenderScreen({ user }: VenderScreenProps) {
   const [amount, setAmount] = useState("");
   const [amountPinned, setAmountPinned] = useState(false);
   const [selectedLotteries, setSelectedLotteries] = useState<Lottery[]>([]);
+  const canSellPick3 = selectedLotteries.length > 0 && selectedLotteries.every((l) => lotterySupportsPickGame(l.name, "pick3"));
+  const canSellPick4 = selectedLotteries.length > 0 && selectedLotteries.every((l) => lotterySupportsPickGame(l.name, "pick4"));
+
+  useEffect(() => {
+    if (selectedPlayMode === "terna" && !canSellPick3) setSelectedPlayMode("auto");
+    if (selectedPlayMode === "cuatrena" && !canSellPick4) setSelectedPlayMode("auto");
+  }, [selectedPlayMode, canSellPick3, canSellPick4]);
   const [showLotteryModal, setShowLotteryModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editAmount, setEditAmount] = useState("");
@@ -357,6 +372,14 @@ export default function VenderScreen({ user }: VenderScreenProps) {
             const detectedType = selectedPlayMode === "auto"
               ? detectPlayType(partBase)
               : selectedPlayMode;
+            if (detectedType === "terna" && !lotterySupportsPickGame(lottery.name, "pick3")) {
+              showMsg(`${lottery.name}: este sorteo no tiene Pick-3; no se permite 3 Cifras`);
+              continue;
+            }
+            if (detectedType === "cuatrena" && !lotterySupportsPickGame(lottery.name, "pick4")) {
+              showMsg(`${lottery.name}: este sorteo no tiene Pick-4; no se permite 4 Cifras`);
+              continue;
+            }
             const expectedDigits: Record<string, number> = {
               directo: 2, terna: 3, pale: 4, cuatrena: 4, tripleta: 6,
             };
@@ -1029,8 +1052,8 @@ export default function VenderScreen({ user }: VenderScreenProps) {
             ["auto", "Auto"],
             ["directo", "Directo"],
             ["pale", "Palé"],
-            ["terna", "3 Cifras"],
-            ["cuatrena", "4 Cifras"],
+            ...(canSellPick3 ? [["terna", "3 Cifras"] as const] : []),
+            ...(canSellPick4 ? [["cuatrena", "4 Cifras"] as const] : []),
             ["tripleta", "Tripleta"],
           ] as const).map(([value, label]) => (
             <button

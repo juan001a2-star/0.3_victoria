@@ -3,6 +3,7 @@ import type { SessionUser } from "@/store";
 import { formatMoney, logAudit, calculateNetDeduction } from "@/store";
 import { trpc } from "@/providers/trpc";
 import { t } from "@/i18n";
+import { getTodayDateISO } from "@/lib/lottery-time";
 import { pushAppNotification } from "@/sections/SettingsScreen";
 import BalanceScreen from "@/sections/BalanceScreen";
 import ReportesScreen from "@/sections/ReportesScreen";
@@ -10,7 +11,7 @@ import TicketsScreen from "@/sections/TicketsScreen";
 import SorteosScreen from "@/sections/SorteosScreen";
 import {
   Ticket, Users, Plus, ArrowLeft, Trash2,
-  Settings, Trophy, Ban, BarChart3, ChevronRight, X, DollarSign, Wallet, Percent,
+  Settings, Trophy, Ban, BarChart3, ChevronRight, X, DollarSign, Wallet,
   ChevronLeft, UserPlus, Pencil, Shield, Lock, Check, Smartphone, Search
 } from "lucide-react";
 
@@ -897,11 +898,13 @@ function GanadoresSection({ user }: { user: SessionUser }) {
   };
 
   const [msg, setMsg] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(() => getTodayDateISO());
   const [lottery, setLottery] = useState("");
   const [prizes, setPrizes] = useState({ first: "", second: "", third: "" });
+  const [gamePrizes, setGamePrizes] = useState({ pick3: "", pick4: "" });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editPrizes, setEditPrizes] = useState({ first: "", second: "", third: "" });
+  const [editGamePrizes, setEditGamePrizes] = useState({ pick3: "", pick4: "" });
 
   const winners = winnerList.data || [];
   const lotteries = lotteryList.data || [];
@@ -912,9 +915,10 @@ function GanadoresSection({ user }: { user: SessionUser }) {
 
   const handleSave = () => {
     if (!lottery || !prizes.first || !prizes.second || !prizes.third) { setMsg(t(lang, "gs_complete_fields")); setTimeout(() => setMsg(""), 3000); return; }
-    createWinner.mutate({ lotteryId: Number(lottery), firstPrize: prizes.first, secondPrize: prizes.second, thirdPrize: prizes.third, drawDate: date.replace(/-/g, "") }, {
+    createWinner.mutate({ lotteryId: Number(lottery), firstPrize: prizes.first, secondPrize: prizes.second, thirdPrize: prizes.third, pick3Number: gamePrizes.pick3 || undefined, pick4Number: gamePrizes.pick4 || undefined, drawDate: date.replace(/-/g, "") }, {
       onSuccess: (data) => {
         setPrizes({ first: "", second: "", third: "" });
+        setGamePrizes({ pick3: "", pick4: "" });
         setLastProcessed(data);
         setMsg(`${t(lang, "gs_saved")} ${data.processed || 0} ${t(lang, "gs_tickets_processed")}`);
         setTimeout(() => setMsg(""), 4000);
@@ -926,10 +930,11 @@ function GanadoresSection({ user }: { user: SessionUser }) {
   const startEditWinner = (w: any) => {
     setEditingId(w.id);
     setEditPrizes({ first: w.firstPrize, second: w.secondPrize, third: w.thirdPrize });
+    setEditGamePrizes({ pick3: w.pick3Number || "", pick4: w.pick4Number || "" });
   };
 
   const saveEditWinner = (id: number) => {
-    updateWinner.mutate({ id, firstPrize: editPrizes.first, secondPrize: editPrizes.second, thirdPrize: editPrizes.third }, {
+    updateWinner.mutate({ id, firstPrize: editPrizes.first, secondPrize: editPrizes.second, thirdPrize: editPrizes.third, pick3Number: editGamePrizes.pick3 || null, pick4Number: editGamePrizes.pick4 || null }, {
       onSuccess: (data: any) => {
         utils.lotteryUser.list.invalidate();
         utils.lotteryUser.creditHistory.invalidate();
@@ -961,6 +966,10 @@ function GanadoresSection({ user }: { user: SessionUser }) {
             <div key={field}><label className="text-[10px] font-medium text-gray-700 block mb-1">{label}</label><input value={(prizes as any)[field]} onChange={(e) => setPrizes({ ...prizes, [field]: e.target.value })} placeholder={label} maxLength={6} className="w-full px-2 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm text-center font-bold" /></div>
           ))}
         </div>
+        <div className="grid grid-cols-2 gap-2">
+          <input value={gamePrizes.pick3} onChange={(e) => setGamePrizes({ ...gamePrizes, pick3: e.target.value.replace(/\D/g, "").slice(0, 3) })} placeholder="Pick-3 (3 cifras)" maxLength={3} inputMode="numeric" className="px-2 py-2 border border-blue-200 rounded-lg text-sm text-center font-bold" />
+          <input value={gamePrizes.pick4} onChange={(e) => setGamePrizes({ ...gamePrizes, pick4: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="Pick-4 (4 cifras)" maxLength={4} inputMode="numeric" className="px-2 py-2 border border-purple-200 rounded-lg text-sm text-center font-bold" />
+        </div>
         <button onClick={handleSave} className="w-full py-2.5 bg-[var(--bv-primary)] text-white rounded-lg font-bold text-sm hover:bg-[var(--bv-primary-dark)]">{t(lang, "gs_save")}</button>
       </div>
       <div className="space-y-2">
@@ -982,6 +991,10 @@ function GanadoresSection({ user }: { user: SessionUser }) {
                       <input key={field} value={(editPrizes as any)[field]} onChange={(e) => setEditPrizes({ ...editPrizes, [field]: e.target.value })} placeholder={label} maxLength={6} className="px-2 py-2 border border-blue-200 rounded-lg text-sm text-center font-bold" />
                     ))}
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input value={editGamePrizes.pick3} onChange={(e) => setEditGamePrizes({ ...editGamePrizes, pick3: e.target.value.replace(/\D/g, "").slice(0, 3) })} placeholder="Pick-3" maxLength={3} inputMode="numeric" className="px-2 py-2 border border-blue-200 rounded-lg text-sm text-center font-bold" />
+                    <input value={editGamePrizes.pick4} onChange={(e) => setEditGamePrizes({ ...editGamePrizes, pick4: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="Pick-4" maxLength={4} inputMode="numeric" className="px-2 py-2 border border-purple-200 rounded-lg text-sm text-center font-bold" />
+                  </div>
                   <div className="flex gap-2">
                     <button onClick={() => setEditingId(null)} className="flex-1 py-1.5 bg-gray-100 text-gray-700 rounded-lg text-xs font-bold">{t(lang, "gs_cancel")}</button>
                     <button onClick={() => saveEditWinner(w.id)} className="flex-1 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold">{t(lang, "gs_save")}</button>
@@ -992,6 +1005,8 @@ function GanadoresSection({ user }: { user: SessionUser }) {
                   <span className="px-2 py-1 bg-yellow-100 text-yellow-700 rounded text-xs font-bold">{w.firstPrize}</span>
                   <span className="px-2 py-1 bg-gray-100 text-gray-700 rounded text-xs font-bold">{w.secondPrize}</span>
                   <span className="px-2 py-1 bg-orange-100 text-orange-700 rounded text-xs font-bold">{w.thirdPrize}</span>
+                  {w.pick3Number && <span className="px-2 py-1 bg-blue-50 text-blue-800 rounded text-xs font-bold">P3: {w.pick3Number}</span>}
+                  {w.pick4Number && <span className="px-2 py-1 bg-purple-50 text-purple-800 rounded text-xs font-bold">P4: {w.pick4Number}</span>}
                 </div>
               )}
               <p className="text-[10px] text-gray-400 mt-2">
@@ -1249,7 +1264,6 @@ function ReportesGrupoSection({ user }: { user: any }) {
 }
 
 function MonitoreoJugadasSection({ user }: { user: SessionUser }) {
-  const lang = user.language || "es";
   const today = (() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -1722,8 +1736,7 @@ function LimitesSection({ user }: { user: SessionUser }) {
 
 
 // ─── DISPOSITIVOS (Device Binding) ─────────────────────────────────
-function DispositivosSection({ user }: { user: SessionUser }) {
-  const lang = user.language || "es";
+function DispositivosSection(_props: { user: SessionUser }) {
   const utils = trpc.useUtils();
   const userList = trpc.lotteryUser.list.useQuery();
   const clearDevice = trpc.lotteryUser.clearDeviceBinding.useMutation({

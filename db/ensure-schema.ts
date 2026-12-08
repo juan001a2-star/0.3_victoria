@@ -27,6 +27,8 @@ async function main() {
     `ALTER TABLE lottery_users ADD COLUMN IF NOT EXISTS bound_device_label varchar(120)`,
     `ALTER TABLE lottery_users ADD COLUMN IF NOT EXISTS bound_at timestamp`,
     `ALTER TABLE lottery_users ADD COLUMN IF NOT EXISTS language varchar(5) DEFAULT 'es'`,
+    `ALTER TABLE winners ADD COLUMN IF NOT EXISTS pick3_number varchar(3)`,
+    `ALTER TABLE winners ADD COLUMN IF NOT EXISTS pick4_number varchar(4)`,
   ];
 
   for (const sql of statements) {

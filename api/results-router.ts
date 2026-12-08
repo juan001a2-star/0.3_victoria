@@ -79,6 +79,8 @@ export const resultsRouter = createRouter({
                 firstPrize: scraped.firstPrize,
                 secondPrize: scraped.secondPrize,
                 thirdPrize: scraped.thirdPrize,
+                pick3Number: scraped.pick3Number,
+                pick4Number: scraped.pick4Number,
                 source: scraped.source,
                 confidence: scraped.confidence,
                 sourceName: scraped.sourceName,
@@ -117,6 +119,8 @@ export const resultsRouter = createRouter({
               firstPrize: z.string().min(1).max(6),
               secondPrize: z.string().min(1).max(6),
               thirdPrize: z.string().min(1).max(6),
+              pick3Number: z.string().regex(/^\d{3}$/).optional().nullable(),
+              pick4Number: z.string().regex(/^\d{4}$/).optional().nullable(),
             })
           )
           .min(1),
@@ -178,6 +182,8 @@ export const resultsRouter = createRouter({
           firstPrize: pad2(it.firstPrize),
           secondPrize: pad2(it.secondPrize),
           thirdPrize: pad2(it.thirdPrize),
+          pick3Number: it.pick3Number ?? null,
+          pick4Number: it.pick4Number ?? null,
           drawDate,
         }));
 

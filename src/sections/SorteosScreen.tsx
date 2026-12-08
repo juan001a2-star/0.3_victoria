@@ -3,6 +3,7 @@ import { trpc } from "@/providers/trpc";
 import type { SessionUser } from "@/store";
 import { Trophy, Plus, Lock, Download, RefreshCw, CheckCircle, AlertTriangle } from "lucide-react";
 import { t } from "@/i18n";
+import { getTodayDateISO } from "@/lib/lottery-time";
 
 interface SorteosScreenProps {
   user: SessionUser;
@@ -10,11 +11,11 @@ interface SorteosScreenProps {
 
 export default function SorteosScreen({ user }: SorteosScreenProps) {
   const lang = user.language || "es";
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [selectedDate, setSelectedDate] = useState(() => getTodayDateISO());
   const [selectedLottery, setSelectedLottery] = useState<number | undefined>();
   const [showAddForm, setShowAddForm] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [newWinner, setNewWinner] = useState({ lotteryId: 0, firstPrize: "", secondPrize: "", thirdPrize: "" });
+  const [newWinner, setNewWinner] = useState({ lotteryId: 0, firstPrize: "", secondPrize: "", thirdPrize: "", pick3Number: "", pick4Number: "" });
   const [message, setMessage] = useState("");
   const [selectedImport, setSelectedImport] = useState<Record<number, boolean>>({});
   const [importing, setImporting] = useState(false);
@@ -56,13 +57,15 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
         firstPrize: newWinner.firstPrize,
         secondPrize: newWinner.secondPrize,
         thirdPrize: newWinner.thirdPrize,
+        pick3Number: newWinner.pick3Number || undefined,
+        pick4Number: newWinner.pick4Number || undefined,
         drawDate: selectedDate.replace(/-/g, ""),
       },
       {
         onSuccess: () => {
           showMsg(t(lang, "sorteos_saving"));
           setShowAddForm(false);
-          setNewWinner({ lotteryId: 0, firstPrize: "", secondPrize: "", thirdPrize: "" });
+          setNewWinner({ lotteryId: 0, firstPrize: "", secondPrize: "", thirdPrize: "", pick3Number: "", pick4Number: "" });
         },
         onError: (err) => showMsg("Error: " + err.message, 4000),
       }
@@ -95,12 +98,19 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
     let ok = 0;
     let fail = 0;
     for (const it of toImport) {
+      const scraped = it.scraped;
+      if (!scraped) {
+        fail++;
+        continue;
+      }
       try {
         await createWinner.mutateAsync({
           lotteryId: it.lotteryId,
-          firstPrize: it.scraped.firstPrize,
-          secondPrize: it.scraped.secondPrize,
-          thirdPrize: it.scraped.thirdPrize,
+          firstPrize: scraped.firstPrize,
+          secondPrize: scraped.secondPrize,
+          thirdPrize: scraped.thirdPrize,
+          pick3Number: scraped.pick3Number,
+          pick4Number: scraped.pick4Number,
           drawDate: selectedDate.replace(/-/g, ""),
         });
         ok++;
@@ -220,6 +230,12 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
                     <p className="text-[10px] text-gray-500">{t(lang, "sorteos_third")}</p>
                   </div>
                 </div>
+                {(w.pick3Number || w.pick4Number) && (
+                  <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-semibold">
+                    {w.pick3Number && <span className="rounded-md bg-blue-50 px-2 py-1 text-blue-800">Pick-3: {w.pick3Number}</span>}
+                    {w.pick4Number && <span className="rounded-md bg-purple-50 px-2 py-1 text-purple-800">Pick-4: {w.pick4Number}</span>}
+                  </div>
+                )}
               </div>
             );
           })
@@ -279,6 +295,24 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
                   placeholder={t(lang, "sorteos_third")}
                   maxLength={6}
                   className="px-2 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm text-center font-bold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={newWinner.pick3Number}
+                  onChange={(e) => setNewWinner({ ...newWinner, pick3Number: e.target.value.replace(/\D/g, "").slice(0, 3) })}
+                  placeholder="Pick-3 (3 cifras)"
+                  maxLength={3}
+                  inputMode="numeric"
+                  className="px-2 py-2 border border-blue-200 rounded-lg text-sm text-center font-bold"
+                />
+                <input
+                  value={newWinner.pick4Number}
+                  onChange={(e) => setNewWinner({ ...newWinner, pick4Number: e.target.value.replace(/\D/g, "").slice(0, 4) })}
+                  placeholder="Pick-4 (4 cifras)"
+                  maxLength={4}
+                  inputMode="numeric"
+                  className="px-2 py-2 border border-purple-200 rounded-lg text-sm text-center font-bold"
                 />
               </div>
               <div className="flex gap-2 pt-2">
@@ -414,6 +448,7 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
                             )}
                           </div>
                           {it.scraped ? (
+                            <>
                             <div className="mt-2 grid grid-cols-3 gap-2">
                               <div className="text-center py-1.5 bg-yellow-50 rounded-lg text-sm font-extrabold text-yellow-700">
                                 {it.scraped.firstPrize}
@@ -425,6 +460,13 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
                                 {it.scraped.thirdPrize}
                               </div>
                             </div>
+                            {(it.scraped.pick3Number || it.scraped.pick4Number) && (
+                              <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-semibold">
+                                {it.scraped.pick3Number && <span className="rounded-md bg-blue-50 px-2 py-1 text-blue-800">Pick-3 / 3 cifras: {it.scraped.pick3Number}</span>}
+                                {it.scraped.pick4Number && <span className="rounded-md bg-purple-50 px-2 py-1 text-purple-800">Pick-4 / 4 cifras: {it.scraped.pick4Number}</span>}
+                              </div>
+                            )}
+                            </>
                           ) : (
                             <p className="text-[11px] text-gray-400 mt-1">
                               Ingresa manualmente con el botón +

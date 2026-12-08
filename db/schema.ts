@@ -109,6 +109,8 @@ export const winners = pgTable("winners", {
   firstPrize: varchar("first_prize", { length: 10 }).notNull(),
   secondPrize: varchar("second_prize", { length: 10 }).notNull(),
   thirdPrize: varchar("third_prize", { length: 10 }).notNull(),
+  pick3Number: varchar("pick3_number", { length: 3 }),
+  pick4Number: varchar("pick4_number", { length: 4 }),
   drawDate: varchar("draw_date", { length: 15 }).notNull(),
   createdBy: bigint("created_by", { mode: "number" }).references(() => lotteryUsers.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),

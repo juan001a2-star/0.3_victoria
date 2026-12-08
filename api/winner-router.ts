@@ -21,7 +21,12 @@ type PlayRow = typeof plays.$inferSelect;
 
 // Calcula el premio de una jugada segun los 3 numeros ganadores. Compartido entre
 // crear un sorteo y reprocesar uno editado, para que ambos calculen exactamente igual.
-function calculatePlayPrize(play: PlayRow, prizeConfigs: PrizeConfig[], winningNumbers: string[]): { prize: number; detail: string | null } {
+export function calculatePlayPrize(
+  play: PlayRow,
+  prizeConfigs: PrizeConfig[],
+  winningNumbers: string[],
+  gameResults: { pick3Number?: string | null; pick4Number?: string | null } = {},
+): { prize: number; detail: string | null } {
   const prizeConfig = prizeConfigs.find((p) => p.playType === play.type);
   if (!prizeConfig) return { prize: 0, detail: null };
 
@@ -50,26 +55,31 @@ function calculatePlayPrize(play: PlayRow, prizeConfigs: PrizeConfig[], winningN
       break;
     }
     case "tripleta": {
-      const sorted = [...playNums].sort().join("+");
-      const winSorted = [...winningNumbers].sort().join("+");
-      if (sorted === winSorted) { multiplier = Number(prizeConfig.fixedMultiplier); matched = true; }
+      // Tripleta = primer + segundo + tercer premio, en ese orden.
+      // Acepta tanto 6 cifras juntas (924582) como 92+45+82.
+      const digits = play.number.replace(/[^0-9]/g, "");
+      const played = playNums.length === 3
+        ? playNums.map((n) => n.replace(/[^0-9]/g, "")).join("+")
+        : digits.length === 6
+          ? [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6)].join("+")
+          : "";
+      const expected = winningNumbers.slice(0, 3).join("+");
+      if (played && played === expected) { multiplier = Number(prizeConfig.fixedMultiplier); matched = true; }
       break;
     }
     case "terna": {
       const playDigits = play.number.replace(/[^0-9]/g, "");
-      const winDigits = winningNumbers.join("").replace(/[^0-9]/g, "");
-      if (playDigits.length === 3) {
-        const winSet = new Set(winDigits.split(""));
-        if (playDigits.split("").every((d) => winSet.has(d))) { multiplier = Number(prizeConfig.fixedMultiplier); matched = true; }
+      if (playDigits.length === 3 && gameResults.pick3Number && playDigits === gameResults.pick3Number) {
+        multiplier = Number(prizeConfig.fixedMultiplier);
+        matched = true;
       }
       break;
     }
     case "cuatrena": {
       const playDigits = play.number.replace(/[^0-9]/g, "");
-      const winDigits = winningNumbers.join("").replace(/[^0-9]/g, "");
-      if (playDigits.length === 4) {
-        const winSet = new Set(winDigits.split(""));
-        if (playDigits.split("").every((d) => winSet.has(d))) { multiplier = Number(prizeConfig.fixedMultiplier); matched = true; }
+      if (playDigits.length === 4 && gameResults.pick4Number && playDigits === gameResults.pick4Number) {
+        multiplier = Number(prizeConfig.fixedMultiplier);
+        matched = true;
       }
       break;
     }
@@ -112,6 +122,8 @@ export const winnerRouter = createRouter({
       firstPrize: z.string().min(1),
       secondPrize: z.string().min(1),
       thirdPrize: z.string().min(1),
+      pick3Number: z.string().regex(/^\d{3}$/).optional().nullable(),
+      pick4Number: z.string().regex(/^\d{4}$/).optional().nullable(),
     }))
     .mutation(async ({ input, ctx }) => {
       const db = getDb();
@@ -152,6 +164,8 @@ export const winnerRouter = createRouter({
           firstPrize: input.firstPrize,
           secondPrize: input.secondPrize,
           thirdPrize: input.thirdPrize,
+          pick3Number: input.pick3Number === undefined ? existing.pick3Number : input.pick3Number,
+          pick4Number: input.pick4Number === undefined ? existing.pick4Number : input.pick4Number,
           updatedBy: actor.id,
           updatedAt: new Date(),
         }).where(eq(winners.id, input.id));
@@ -174,7 +188,7 @@ export const winnerRouter = createRouter({
           let ticketPrize = 0;
           const details: string[] = [];
           for (const play of ticketPlays) {
-            const { prize, detail } = calculatePlayPrize(play, prizeConfigs, winningNumbers);
+            const { prize, detail } = calculatePlayPrize(play, prizeConfigs, winningNumbers, { pick3Number: input.pick3Number === undefined ? existing.pick3Number : input.pick3Number, pick4Number: input.pick4Number === undefined ? existing.pick4Number : input.pick4Number });
             if (prize > 0 && detail) { ticketPrize += prize; details.push(detail); }
           }
           if (ticketPrize > 0) {
@@ -215,6 +229,8 @@ export const winnerRouter = createRouter({
       firstPrize: z.string().min(1),
       secondPrize: z.string().min(1),
       thirdPrize: z.string().min(1),
+      pick3Number: z.string().regex(/^\d{3}$/).optional().nullable(),
+      pick4Number: z.string().regex(/^\d{4}$/).optional().nullable(),
       drawDate: z.string().min(1),
     }))
     .mutation(async ({ input, ctx }) => {
@@ -232,6 +248,8 @@ export const winnerRouter = createRouter({
         firstPrize: input.firstPrize,
         secondPrize: input.secondPrize,
         thirdPrize: input.thirdPrize,
+        pick3Number: input.pick3Number ?? null,
+        pick4Number: input.pick4Number ?? null,
         drawDate: input.drawDate,
         createdBy: ctx.lotteryUser!.id,
       }).returning();
@@ -263,7 +281,7 @@ export const winnerRouter = createRouter({
         const details: string[] = [];
 
         for (const play of ticketPlays) {
-          const { prize, detail } = calculatePlayPrize(play, prizeConfigs, winningNumbers);
+          const { prize, detail } = calculatePlayPrize(play, prizeConfigs, winningNumbers, { pick3Number: input.pick3Number, pick4Number: input.pick4Number });
           if (prize > 0 && detail) { ticketPrize += prize; details.push(detail); }
         }
 
