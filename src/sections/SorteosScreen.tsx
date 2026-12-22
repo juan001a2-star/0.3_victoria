@@ -410,6 +410,18 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
                   Algunas fuentes fallaron: {previewQuery.data.errors.slice(0, 2).join(" · ")}
                 </div>
               )}
+              {!!previewQuery.data.diagnostics?.enLoteriaUnmappedLabels?.length && (
+                <div className="mx-4 mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 shrink-0">
+                  <p className="text-[11px] font-bold text-amber-900">
+                    EnLoteria: nombres de sorteos aún no reconocidos ({previewQuery.data.diagnostics.enLoteriaUnmappedLabels.length})
+                  </p>
+                  <ul className="mt-1 space-y-1 text-[10px] text-amber-800 break-words">
+                    {previewQuery.data.diagnostics.enLoteriaUnmappedLabels.map((label: string, index: number) => (
+                      <li key={`${index}-${label}`}>• {label}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               <div className="flex-1 overflow-y-auto custom-scrollbar px-4 py-2 space-y-2">
                 {(previewQuery.data.items || []).map((it: any) => {

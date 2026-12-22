@@ -312,12 +312,12 @@ export function extractExactGameNumber(numbers: Array<string | number>, length: 
 }
 
 /** Consulta EnLoteria mediante su API oficial. El token solo se lee en servidor. */
-async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: ScrapedResult[]; errors: string[] }> {
+async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: ScrapedResult[]; errors: string[]; unmappedLabels: string[] }> {
   const token = process.env.ENLOTERIA_TOKEN?.trim();
   if (!token) {
     const message = "EnLoteria: falta configurar ENLOTERIA_TOKEN en el entorno del servidor";
     console.warn(`[results-scraper] ${message}`);
-    return { results: [], errors: [message] };
+    return { results: [], errors: [message], unmappedLabels: [] };
   }
 
   const resultsByDrawing = new Map<string, ScrapedResult>();
@@ -370,7 +370,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
           type?: string;
           test?: boolean;
           data?: {
-            lottery?: { id?: number; name?: string; slug?: string; country?: string; url?: string };
+            lottery?: { id?: number; name?: string; slug?: string; company?: string | { name?: string; slug?: string }; country?: string; url?: string };
             drawing?: { id?: number; date?: string; numbers?: Array<string | number> };
           };
         }>;
@@ -424,6 +424,10 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         }
 
         const label = `${lottery.name || ""} ${lottery.slug || ""}`.trim();
+        const companyLabel = typeof lottery.company === "string"
+          ? lottery.company
+          : [lottery.company?.name, lottery.company?.slug].filter(Boolean).join(" / ");
+        const diagnosticLabel = [label || "(sin nombre)", companyLabel ? `company=${companyLabel}` : ""].filter(Boolean).join(" · ");
         const pickGame = identifyPickGame(label);
         if (pickGame) {
           const gameNumber = extractExactGameNumber(nums, pickGame.game === "pick3" ? 3 : 4);
@@ -446,7 +450,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         const systemName = matchSystemName(label);
         if (!systemName) {
           ignoredUnmapped++;
-          if (label) unmappedLabels.add(label);
+          unmappedLabels.add(diagnosticLabel);
           continue;
         }
 
@@ -535,7 +539,11 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
     resultsByDrawing.set(`combined:${game.systemName}:${game.date}`, result);
   }
 
-  return { results: Array.from(resultsByDrawing.values()), errors };
+  return {
+    results: Array.from(resultsByDrawing.values()),
+    errors,
+    unmappedLabels: Array.from(unmappedLabels).slice(0, 30),
+  };
 }
 
 /**
@@ -545,7 +553,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
 export async function scrapeAllResults(opts?: {
   date?: string;
   onlySystemNames?: string[];
-}): Promise<{ results: ScrapedResult[]; errors: string[]; scrapedAt: string }> {
+}): Promise<{ results: ScrapedResult[]; errors: string[]; scrapedAt: string; diagnostics: { enLoteriaUnmappedLabels: string[] } }> {
   const errors: string[] = [];
   const bySystem = new Map<string, ScrapedResult>();
   const requestedDate = opts?.date || todayISO();
@@ -607,6 +615,7 @@ export async function scrapeAllResults(opts?: {
     results: Array.from(bySystem.values()),
     errors,
     scrapedAt: new Date().toISOString(),
+    diagnostics: { enLoteriaUnmappedLabels: enlo.unmappedLabels },
   };
 }
 

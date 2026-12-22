@@ -41,7 +41,7 @@ export const resultsRouter = createRouter({
           ? active.filter((l) => input.lotteryIds!.includes(l.id)).map((l) => l.name)
           : undefined;
 
-      const { results, errors, scrapedAt } = await scrapeAllResults({
+      const { results, errors, scrapedAt, diagnostics } = await scrapeAllResults({
         date: input?.date,
         onlySystemNames: onlyNames,
       });
@@ -98,6 +98,7 @@ export const resultsRouter = createRouter({
         date: dateIso,
         drawDate,
         errors,
+        diagnostics,
         summary: { total: enriched.length, found, missing, alreadyImported: already },
         items: enriched,
       };
