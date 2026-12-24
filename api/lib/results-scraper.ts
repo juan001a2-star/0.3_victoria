@@ -321,7 +321,15 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
   }
 
   const resultsByDrawing = new Map<string, ScrapedResult>();
-  const pickGames = new Map<string, { systemName: string; date: string; pick3Number?: string; pick4Number?: string; sourceName: string }>();
+  const pickGames = new Map<string, {
+    systemName: string;
+    date: string;
+    pick3Number?: string;
+    pick4Number?: string;
+    pick3DrawingId?: string;
+    pick4DrawingId?: string;
+    sourceName: string;
+  }>();
   const errors: string[] = [];
   const base = "https://enloteria.com/api/v1";
   const seenEventIds = new Set<string>();
@@ -330,6 +338,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
   let totalEvents = 0;
   let ignoredWrongDate = 0;
   let ignoredUnmapped = 0;
+  let ignoredNonConfiguredDraws = 0;
   let ignoredInvalidNumbers = 0;
   let ignoredEventTypes = 0;
   let ignoredTestEvents = 0;
@@ -397,7 +406,19 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         if (event.type === "drawing.deleted") {
           const deletedId = event.data?.drawing?.id;
           if (deletedId !== undefined && deletedId !== null) {
-            resultsByDrawing.delete(String(deletedId));
+            const deletedKey = String(deletedId);
+            resultsByDrawing.delete(deletedKey);
+            for (const [gameKey, game] of pickGames.entries()) {
+              if (game.pick3DrawingId === deletedKey) {
+                delete game.pick3DrawingId;
+                delete game.pick3Number;
+              }
+              if (game.pick4DrawingId === deletedKey) {
+                delete game.pick4DrawingId;
+                delete game.pick4Number;
+              }
+              if (!game.pick3Number && !game.pick4Number) pickGames.delete(gameKey);
+            }
             deletedDrawings++;
           } else {
             ignoredEventTypes++;
@@ -441,8 +462,13 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
             date: drawingDate,
             sourceName: lottery.name || lottery.slug || "EnLoteria",
           };
-          if (pickGame.game === "pick3") current.pick3Number = gameNumber;
-          else current.pick4Number = gameNumber;
+          if (pickGame.game === "pick3") {
+            current.pick3Number = gameNumber;
+            if (drawing.id !== undefined) current.pick3DrawingId = String(drawing.id);
+          } else {
+            current.pick4Number = gameNumber;
+            if (drawing.id !== undefined) current.pick4DrawingId = String(drawing.id);
+          }
           pickGames.set(gameKey, current);
           continue;
         }
@@ -450,7 +476,15 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
         const systemName = matchSystemName(label);
         if (!systemName) {
           ignoredUnmapped++;
-          unmappedLabels.add(diagnosticLabel);
+          // EnLotería publica sorteos adicionales de algunas compañías.
+          // Victoria solo importa los sorteos que ya existen en su catálogo:
+          // estos nombres son juegos independientes y nunca deben asignarse
+          // por aproximación a Loteka o Loto Real.
+          if (/\bchance\s+express\b|\brapidita\s+extra\b/i.test(normalize(label))) {
+            ignoredNonConfiguredDraws++;
+          } else {
+            unmappedLabels.add(diagnosticLabel);
+          }
           continue;
         }
 
@@ -498,17 +532,22 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
 
     console.info(
       `[results-scraper] EnLoteria ${dateIso}: pages=${pages}, events=${totalEvents}, ` +
-      `mapped=${resultsByDrawing.size}, wrongDate=${ignoredWrongDate}, unmapped=${ignoredUnmapped}, ` +
+      `mapped=${resultsByDrawing.size}, wrongDate=${ignoredWrongDate}, unmappedEvents=${ignoredUnmapped}, ` +
+      `unmappedNames=${unmappedLabels.size}, ` +
       `invalid=${ignoredInvalidNumbers}, ignoredTypes=${ignoredEventTypes}, ` +
-      `test=${ignoredTestEvents}, deleted=${deletedDrawings}, ` +
+      `ignoredNonConfigured=${ignoredNonConfiguredDraws}, test=${ignoredTestEvents}, deleted=${deletedDrawings}, ` +
       `unmappedLabels=${Array.from(unmappedLabels).slice(0, 20).join(" | ") || "none"}`
     );
     if (totalEvents === 0) {
       errors.push(`EnLoteria: la API respondió correctamente, pero no devolvió eventos para consultar desde ${sinceTime}`);
-    } else if (resultsByDrawing.size === 0) {
+    } else if (
+      resultsByDrawing.size === 0 &&
+      (unmappedLabels.size > 0 || ignoredNonConfiguredDraws === 0)
+    ) {
       errors.push(
-        `EnLoteria: devolvió ${totalEvents} eventos, pero ninguno pudo asignarse a las loterías de Victoria para ${dateIso} ` +
-        `(fuera de fecha: ${ignoredWrongDate}; sin alias: ${ignoredUnmapped}; números inválidos: ${ignoredInvalidNumbers})`
+        `EnLoteria: no se encontraron resultados de sorteos configurados en Victoria para ${dateIso} ` +
+        `(fuera de fecha: ${ignoredWrongDate}; nombres pendientes de alias: ${unmappedLabels.size}; ` +
+        `sorteos adicionales ignorados: ${ignoredNonConfiguredDraws}; números inválidos: ${ignoredInvalidNumbers})`
       );
     }
   } catch (e: unknown) {
@@ -555,6 +594,7 @@ export async function scrapeAllResults(opts?: {
   onlySystemNames?: string[];
 }): Promise<{ results: ScrapedResult[]; errors: string[]; scrapedAt: string; diagnostics: { enLoteriaUnmappedLabels: string[] } }> {
   const errors: string[] = [];
+  const deferred403Errors: string[] = [];
   const bySystem = new Map<string, ScrapedResult>();
   const requestedDate = opts?.date || todayISO();
 
@@ -580,7 +620,14 @@ export async function scrapeAllResults(opts?: {
 
   for (const response of sourceResponses) {
     if (response.error || response.html === null) {
-      errors.push(`${response.url}: ${response.error || "Sin respuesta"}`);
+      const sourceError = `${response.url}: ${response.error || "Sin respuesta"}`;
+      if (response.url.includes("loteriasdominicanas.com") && /HTTP 403/.test(response.error || "")) {
+        // Esta fuente bloquea fetch directo; se comprueba también con Playwright
+        // antes de informar que la fuente no está disponible.
+        deferred403Errors.push(sourceError);
+      } else {
+        errors.push(sourceError);
+      }
       continue;
     }
     const parsed = parseGenericHtml(response.html, response.url, requestedDate);
@@ -606,9 +653,20 @@ export async function scrapeAllResults(opts?: {
         if (!bySystem.has(r.systemName)) bySystem.set(r.systemName, r);
       }
       errors.push(...pw.errors);
+      const missingDominicanAfterFallback = missingCritical.filter(
+        (name) => /leidsa|nacional|loteka|real|gana|primera|suerte|lotedom|king|anguila|haiti/i.test(name) && !bySystem.has(name)
+      );
+      if (deferred403Errors.length && missingDominicanAfterFallback.length) {
+        errors.push(
+          `${deferred403Errors[0]} (acceso bloqueado; Playwright tampoco obtuvo resultados para: ${missingDominicanAfterFallback.join(", ")})`
+        );
+      }
     } catch (e: unknown) {
       errors.push(`playwright: ${errorMessage(e)}`);
+      errors.push(...deferred403Errors);
     }
+  } else if (deferred403Errors.length && missingCritical.some((name) => /leidsa|nacional|loteka|real|gana|primera|suerte|lotedom|king|anguila|haiti/i.test(name))) {
+    errors.push(...deferred403Errors);
   }
 
   return {

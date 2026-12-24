@@ -57,6 +57,10 @@ function inDateRange(value: any, from: string, to: string): boolean {
   return t >= fromMs && t < toMs;
 }
 
+function lotteryNameFallback(ticket: any, fallback: string): string {
+  return fallback || ticket.lottery || "Lotería";
+}
+
 export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsScreenProps) {
   const lang = user.language || "es";
   const today = todayStr();
@@ -124,6 +128,16 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
   });
 
   const lotteries = trpcLotteries.data || [];
+  const selectedTicketPlays = ticketWithPlays.data?.plays || selectedTicket?.plays || [];
+  const selectedTicketPlayGroups: Array<{ key: string; name: string; plays: any[] }> = [];
+  for (const play of selectedTicketPlays) {
+    const lotteryName = lotteries.find((lottery: any) => lottery.id === Number(play.lotteryId))?.name ||
+      selectedTicket?.lottery || "Lotería";
+    const key = String(play.lotteryId ?? lotteryName);
+    let group = selectedTicketPlayGroups.find((item) => item.key === key);
+    if (!group) { group = { key, name: lotteryName, plays: [] }; selectedTicketPlayGroups.push(group); }
+    group.plays.push(play);
+  }
 
   const annulTicket = async (ticket: any) => {
     if (!isAdmin) {
@@ -284,7 +298,10 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
       time: created.toLocaleTimeString(),
       terminal: user.bankNumber || ticket.terminal || "-",
       lottery: lotteryName,
-      plays: ticketPlays,
+      plays: ticketPlays.map((play: any) => ({
+        ...play,
+        lotteryName: lotteries.find((lottery: any) => lottery.id === Number(play.lotteryId))?.name || lotteryName,
+      })),
       total: ticket.total,
     });
   };
@@ -301,7 +318,15 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
     const timeStr = created.toLocaleTimeString();
     const terminal = user.bankNumber || ticket.terminal || "-";
     const total = ticket.total;
-    const height = Math.max(170, 100 + (ticketPlays.length || 1) * 9.5);
+    const playGroups: Array<{ key: string; name: string; plays: any[] }> = [];
+    for (const play of ticketPlays || []) {
+      const resolvedLotteryName = lotteries.find((lottery: any) => lottery.id === Number(play.lotteryId))?.name || lotteryNameFallback(ticket, lotteryName);
+      const key = String(play.lotteryId ?? resolvedLotteryName);
+      let group = playGroups.find((item) => item.key === key);
+      if (!group) { group = { key, name: resolvedLotteryName, plays: [] }; playGroups.push(group); }
+      group.plays.push(play);
+    }
+    const height = Math.max(170, 100 + (ticketPlays.length || 1) * 9.5 + playGroups.length * 7);
     const doc = new jsPDF({ unit: "mm", format: [80, height] });
     const pageWidth = 80;
     let y = 8;
@@ -326,11 +351,9 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
       ["Loteria:", lotteryName],
     ];
     for (const [label, value] of infoRows) {
-      doc.setTextColor(100, 100, 100);
-      doc.setFont("helvetica", "normal");
-      doc.text(label, 5, y);
       doc.setTextColor(0, 0, 0);
       doc.setFont("helvetica", "bold");
+      doc.text(label, 5, y);
       doc.text(String(value), pageWidth - 5, y, { align: "right" });
       y += 5.8;
     }
@@ -349,13 +372,21 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
     doc.text("MONTO", pageWidth - 5, y, { align: "right" });
     y += 5;
 
-    doc.setTextColor(0, 0, 0);
     doc.setFont("helvetica", "bold"); doc.setFontSize(12);
-    for (const p of ticketPlays) {
-      doc.text(displayNumber(String(p.number)), 5, y);
-      doc.text(String(p.type).toUpperCase(), 32, y);
-      doc.text(`$${formatMoney(p.amount)}`, pageWidth - 5, y, { align: "right" });
-      y += 7.5;
+    for (const group of playGroups) {
+      doc.setTextColor(21, 128, 61);
+      doc.setFontSize(9);
+      doc.text(String(group.name).toUpperCase(), 5, y);
+      y += 5.5;
+      doc.setTextColor(0, 0, 0);
+      doc.setFontSize(12);
+      for (const p of group.plays) {
+        doc.text(displayNumber(String(p.number)), 5, y);
+        doc.text(String(p.type).toUpperCase(), 32, y);
+        doc.text(`$${formatMoney(p.amount)}`, pageWidth - 5, y, { align: "right" });
+        y += 7.5;
+      }
+      y += 1.5;
     }
     y += 2;
     doc.setDrawColor(22, 163, 74);
@@ -393,11 +424,19 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
       const timeStr = created.toLocaleTimeString();
       const terminal = user.bankNumber || ticket.terminal || "-";
       const total = ticket.total;
+      const playGroups: Array<{ key: string; name: string; plays: any[] }> = [];
+      for (const play of ticketPlays || []) {
+        const resolvedLotteryName = lotteries.find((lottery: any) => lottery.id === Number(play.lotteryId))?.name || lotteryNameFallback(ticket, lotteryName);
+        const key = String(play.lotteryId ?? resolvedLotteryName);
+        let group = playGroups.find((item) => item.key === key);
+        if (!group) { group = { key, name: resolvedLotteryName, plays: [] }; playGroups.push(group); }
+        group.plays.push(play);
+      }
       const W = 480;
       const rowH = 36;
       const headerH = 100;
       const infoH = 180;
-      const playsH = Math.max(ticketPlays.length, 1) * rowH + 40;
+      const playsH = Math.max(ticketPlays.length, 1) * rowH + playGroups.length * 30 + 40;
       const footerH = 220;
       const H = headerH + infoH + playsH + footerH;
       const canvas = document.createElement("canvas");
@@ -431,12 +470,10 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
         ["Loteria:", lotteryName],
       ];
       for (const [label, value] of infoRows) {
-        ctx.font = "16px Helvetica, Arial, sans-serif";
-        ctx.fillStyle = "#6b7280";
+        ctx.font = "bold 18px Helvetica, Arial, sans-serif";
+        ctx.fillStyle = "#000000";
         ctx.textAlign = "left";
         ctx.fillText(label, 24, y);
-        ctx.font = "bold 18px Helvetica, Arial, sans-serif";
-        ctx.fillStyle = label.startsWith("Loteria") ? "#15803d" : "#000000";
         ctx.textAlign = "right";
         ctx.fillText(String(value), W - 24, y);
         y += 26;
@@ -455,16 +492,25 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
       ctx.stroke();
       y += 24;
 
-      ctx.fillStyle = "#000000";
-      ctx.font = "bold 22px Helvetica, Arial, sans-serif";
-      for (const p of ticketPlays) {
+      ctx.font = "bold 18px Helvetica, Arial, sans-serif";
+      for (const group of playGroups) {
+        ctx.fillStyle = "#15803d";
         ctx.textAlign = "left";
-        ctx.fillText(displayNumber(String(p.number)), 24, y);
-        ctx.textAlign = "center";
-        ctx.fillText(String(p.type).toUpperCase(), W / 2, y);
-        ctx.textAlign = "right";
-        ctx.fillText(`$${formatMoney(p.amount)}`, W - 24, y);
-        y += rowH;
+        ctx.fillText(String(group.name).toUpperCase(), 24, y);
+        y += 28;
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold 22px Helvetica, Arial, sans-serif";
+        for (const p of group.plays) {
+          ctx.textAlign = "left";
+          ctx.fillText(displayNumber(String(p.number)), 24, y);
+          ctx.textAlign = "center";
+          ctx.fillText(String(p.type).toUpperCase(), W / 2, y);
+          ctx.textAlign = "right";
+          ctx.fillText(`$${formatMoney(p.amount)}`, W - 24, y);
+          y += rowH;
+        }
+        ctx.font = "bold 18px Helvetica, Arial, sans-serif";
+        y += 2;
       }
 
       y += 4;
@@ -810,11 +856,18 @@ export default function TicketsScreen({ user, onGoVender, viewUserId }: TicketsS
               <div className="flex items-center justify-between mb-3 p-3 bg-[var(--bv-primary-light)] rounded-lg"><span className="text-sm font-medium text-gray-700">Total</span><span className="text-xl font-extrabold text-[var(--bv-primary-dark)]">${formatMoney(selectedTicket.total || 0)}</span></div>
 
               <h4 className="text-sm font-bold text-gray-900 mb-2">{t(lang, "tickets_plays")}</h4>
-              <div className="space-y-2">
-                {(ticketWithPlays.data?.plays || selectedTicket.plays || []).map((play: any, i: number) => (
-                  <div key={i} className="flex items-center justify-between p-2.5 bg-gray-50 rounded-lg">
-                    <div className="flex items-center gap-2"><span className="text-sm font-bold text-gray-900">{displayNumber(play.number)}</span><span className="text-[10px] text-[var(--bv-primary)] uppercase bg-green-100 px-1.5 py-0.5 rounded">{play.type}</span></div>
-                    <span className="text-sm font-bold text-[var(--bv-primary-dark)]">${formatMoney(play.amount)}</span>
+              <div className="space-y-3">
+                {selectedTicketPlayGroups.map((group) => (
+                  <div key={group.key} className="rounded-lg border border-green-100 overflow-hidden">
+                    <div className="px-3 py-1.5 bg-green-50 text-xs font-extrabold uppercase text-green-800">{group.name}</div>
+                    <div className="p-2 space-y-2">
+                      {group.plays.map((play: any, i: number) => (
+                        <div key={i} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                          <div className="flex items-center gap-2"><span className="text-sm font-bold text-gray-900">{displayNumber(play.number)}</span><span className="text-[10px] text-[var(--bv-primary)] uppercase bg-green-100 px-1.5 py-0.5 rounded">{play.type}</span></div>
+                          <span className="text-sm font-bold text-[var(--bv-primary-dark)]">${formatMoney(play.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))}
               </div>

@@ -413,7 +413,7 @@ export default function SorteosScreen({ user }: SorteosScreenProps) {
               {!!previewQuery.data.diagnostics?.enLoteriaUnmappedLabels?.length && (
                 <div className="mx-4 mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 shrink-0">
                   <p className="text-[11px] font-bold text-amber-900">
-                    EnLoteria: nombres de sorteos aún no reconocidos ({previewQuery.data.diagnostics.enLoteriaUnmappedLabels.length})
+                    EnLoteria: nombres externos que no corresponden a sorteos configurados en Victoria (se ignoran: {previewQuery.data.diagnostics.enLoteriaUnmappedLabels.length})
                   </p>
                   <ul className="mt-1 space-y-1 text-[10px] text-amber-800 break-words">
                     {previewQuery.data.diagnostics.enLoteriaUnmappedLabels.map((label: string, index: number) => (

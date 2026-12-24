@@ -638,7 +638,20 @@ export default function VenderScreen({ user }: VenderScreenProps) {
   const buildPDF = async (ticketData: any): Promise<jsPDF> => {
     const lang = user.language || "es";
     const playCount = ticketData.plays?.length || 1;
-    const doc = new jsPDF({ unit: "mm", format: [80, 155 + playCount * 9] });
+    const playGroups: Array<{ key: string; name: string; plays: any[] }> = [];
+    for (const play of ticketData.plays || []) {
+      const lotteryName = play.lotteryName ||
+        selectedLotteries.find((lottery) => lottery.id === Number(play.lotteryId))?.name ||
+        ticketData.lottery || "Lotería";
+      const key = String(play.lotteryId ?? lotteryName);
+      let group = playGroups.find((item) => item.key === key);
+      if (!group) {
+        group = { key, name: lotteryName, plays: [] };
+        playGroups.push(group);
+      }
+      group.plays.push(play);
+    }
+    const doc = new jsPDF({ unit: "mm", format: [80, 155 + playCount * 9 + playGroups.length * 7] });
     const pageWidth = 80;
     let y = 8;
     doc.setFillColor(22, 163, 74);
@@ -649,7 +662,7 @@ export default function VenderScreen({ user }: VenderScreenProps) {
     doc.setFontSize(10); doc.setFont("helvetica", "normal");
     doc.text(t(lang, "ticket_title") || "Gracias por jugar con nosotros!", pageWidth / 2, y + 13, { align: "center" });
     y = 30;
-    doc.setFontSize(10); doc.setFont("helvetica", "normal");
+    doc.setFontSize(10); doc.setFont("helvetica", "bold");
     const infoRows: [string, string][] = [
       [`${t(lang, "ticket_no") || "Ticket No"}:`, ticketData.code],
       [`${t(lang, "ticket_date") || "Fecha"}:`, ticketData.date],
@@ -657,13 +670,11 @@ export default function VenderScreen({ user }: VenderScreenProps) {
       [`${t(lang, "ticket_terminal") || "Terminal"}:`, ticketData.terminal],
     ];
     if (ticketData.groupName) infoRows.push([`${t(lang, "ticket_group") || "Grupo"}:`, ticketData.groupName]);
-    infoRows.push([`${t(lang, "ticket_lottery") || "Loteria"}:`, ticketData.lottery]);
+    infoRows.push([`${t(lang, "ticket_lottery") || "Loteria(s)"}:`, ticketData.lottery]);
     for (const [label, value] of infoRows) {
-      doc.setTextColor(100, 100, 100);
-      doc.setFont("helvetica", "normal");
-      doc.text(label, 5, y);
       doc.setTextColor(0, 0, 0);
       doc.setFont("helvetica", "bold");
+      doc.text(label, 5, y);
       doc.text(String(value), pageWidth - 5, y, { align: "right" });
       y += 5.8;
     }
@@ -679,13 +690,21 @@ export default function VenderScreen({ user }: VenderScreenProps) {
     doc.text("MONTO", pageWidth - 5, y, { align: "right" });
     y += 5;
     doc.setFont("helvetica", "bold"); doc.setFontSize(12);
-    ticketData.plays.forEach((play: any) => {
+    for (const group of playGroups) {
+      doc.setTextColor(21, 128, 61);
+      doc.setFontSize(9);
+      doc.text(String(group.name).toUpperCase(), 5, y);
+      y += 5.5;
       doc.setTextColor(0, 0, 0);
-      doc.text(`${displayNumber(play.number)}`, 5, y);
-      doc.text(`${String(play.type).toUpperCase()}`, 32, y);
-      doc.text(`$${formatMoney(play.amount)}`, pageWidth - 5, y, { align: "right" });
-      y += 7.5;
-    });
+      doc.setFontSize(12);
+      for (const play of group.plays) {
+        doc.text(`${displayNumber(play.number)}`, 5, y);
+        doc.text(`${String(play.type).toUpperCase()}`, 32, y);
+        doc.text(`$${formatMoney(play.amount)}`, pageWidth - 5, y, { align: "right" });
+        y += 7.5;
+      }
+      y += 1.5;
+    }
     y += 2;
     doc.setDrawColor(22, 163, 74);
     doc.line(5, y - 3, pageWidth - 5, y - 3);
@@ -798,9 +817,19 @@ export default function VenderScreen({ user }: VenderScreenProps) {
     try {
       const groupName = ticket.groupName || "BANCA VICTORIA";
       const plays = ticket.plays || [];
+      const playGroups: Array<{ key: string; name: string; plays: any[] }> = [];
+      for (const play of plays) {
+        const lotteryName = play.lotteryName ||
+          selectedLotteries.find((lottery) => lottery.id === Number(play.lotteryId))?.name ||
+          ticket.lottery || "Lotería";
+        const key = String(play.lotteryId ?? lotteryName);
+        let group = playGroups.find((item) => item.key === key);
+        if (!group) { group = { key, name: lotteryName, plays: [] }; playGroups.push(group); }
+        group.plays.push(play);
+      }
       const W = 480;
       const rowH = 36;
-      const H = 100 + 180 + Math.max(plays.length, 1) * rowH + 50 + 220;
+      const H = 100 + 180 + Math.max(plays.length, 1) * rowH + playGroups.length * 30 + 50 + 220;
       const canvas = document.createElement("canvas");
       canvas.width = W;
       canvas.height = H;
@@ -826,12 +855,10 @@ export default function VenderScreen({ user }: VenderScreenProps) {
         ["Loteria:", ticket.lottery],
       ];
       for (const [label, value] of infoRows) {
-        ctx.font = "16px Helvetica, Arial, sans-serif";
-        ctx.fillStyle = "#6b7280";
+        ctx.font = "bold 18px Helvetica, Arial, sans-serif";
+        ctx.fillStyle = "#000000";
         ctx.textAlign = "left";
         ctx.fillText(label, 24, y);
-        ctx.font = "bold 18px Helvetica, Arial, sans-serif";
-        ctx.fillStyle = label.startsWith("Loteria") ? "#15803d" : "#000000";
         ctx.textAlign = "right";
         ctx.fillText(String(value ?? ""), W - 24, y);
         y += 26;
@@ -843,13 +870,22 @@ export default function VenderScreen({ user }: VenderScreenProps) {
       ctx.strokeStyle = "#16a34a";
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(24, y); ctx.lineTo(W - 24, y); ctx.stroke(); y += 28;
-      ctx.fillStyle = "#000000";
-      ctx.font = "bold 22px Helvetica, Arial, sans-serif";
-      for (const p of plays) {
-        ctx.textAlign = "left"; ctx.fillText(displayNumber(String(p.number)), 24, y);
-        ctx.textAlign = "center"; ctx.fillText(String(p.type).toUpperCase(), W / 2, y);
-        ctx.textAlign = "right"; ctx.fillText(`$${formatMoney(p.amount)}`, W - 24, y);
-        y += rowH;
+      ctx.font = "bold 18px Helvetica, Arial, sans-serif";
+      for (const group of playGroups) {
+        ctx.fillStyle = "#15803d";
+        ctx.textAlign = "left";
+        ctx.fillText(String(group.name).toUpperCase(), 24, y);
+        y += 28;
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold 22px Helvetica, Arial, sans-serif";
+        for (const p of group.plays) {
+          ctx.textAlign = "left"; ctx.fillText(displayNumber(String(p.number)), 24, y);
+          ctx.textAlign = "center"; ctx.fillText(String(p.type).toUpperCase(), W / 2, y);
+          ctx.textAlign = "right"; ctx.fillText(`$${formatMoney(p.amount)}`, W - 24, y);
+          y += rowH;
+        }
+        ctx.font = "bold 18px Helvetica, Arial, sans-serif";
+        y += 2;
       }
       y += 6;
       ctx.strokeStyle = "#16a34a";
@@ -1121,29 +1157,31 @@ export default function VenderScreen({ user }: VenderScreenProps) {
 
       {showKeypad && (
         <div className="px-3 pb-1.5 pt-1 bg-white shrink-0 transition-all" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
-          <div className="grid grid-cols-4 gap-1">
-            <button onClick={() => handleKeypad("1")} className="keypad-btn">1</button>
-            <button onClick={() => handleKeypad("2")} className="keypad-btn">2</button>
-            <button onClick={() => handleKeypad("3")} className="keypad-btn">3</button>
-            {/* Navegación del cursor en casilla de números */}
-            <button onClick={() => handleKeypad("LEFT")} className="keypad-btn text-xs" title="Mover cursor izquierda">◀</button>
-            <button onClick={() => handleKeypad("4")} className="keypad-btn">4</button>
-            <button onClick={() => handleKeypad("5")} className="keypad-btn">5</button>
-            <button onClick={() => handleKeypad("6")} className="keypad-btn">6</button>
-            <button onClick={() => handleKeypad("RIGHT")} className="keypad-btn text-xs" title="Mover cursor derecha">▶</button>
-            <button onClick={() => handleKeypad("7")} className="keypad-btn">7</button>
-            <button onClick={() => handleKeypad("8")} className="keypad-btn">8</button>
-            <button onClick={() => handleKeypad("9")} className="keypad-btn">9</button>
-            <button onClick={() => handleKeypad("/")} className="keypad-btn-green text-sm" title="Combinar">/</button>
-            <button onClick={() => handleKeypad("C")} className="keypad-btn-red">C</button>
-            <button onClick={() => handleKeypad("0")} className="keypad-btn">0</button>
-            <button onClick={() => handleKeypad("DEL")} className="keypad-btn-red text-xs">DEL</button>
-            <button onClick={() => handleKeypad(".")} className="keypad-btn-green text-lg font-bold" title="Punto (4 cifras)">.</button>
-            <button onClick={() => handleKeypad("+")} className="keypad-btn-green text-lg font-bold" title="Agregar separador +">+</button>
-            {/* Rapida y Compartir: mismo tamaño que DEL, solo símbolo */}
-            <button onClick={() => setShowQuickPlay(true)} className="keypad-btn-green flex items-center justify-center" title="Rápida"><Zap size={16} /></button>
-            <button onClick={openTicketPreview} className="keypad-btn-green flex items-center justify-center" title="Compartir"><Share2 size={16} /></button>
-            {/* OK: un toque agrega la jugada; doble toque abre el menú rápido (evita abrir menú por accidente) */}
+          <div className="grid grid-cols-12 gap-1">
+            <button onClick={() => handleKeypad("1")} className="keypad-btn col-span-3">1</button>
+            <button onClick={() => handleKeypad("2")} className="keypad-btn col-span-3">2</button>
+            <button onClick={() => handleKeypad("3")} className="keypad-btn col-span-3">3</button>
+            <button onClick={() => handleKeypad("/")} className="keypad-btn-green col-span-3 text-sm" title="Combinar">/</button>
+
+            <button onClick={() => handleKeypad("4")} className="keypad-btn col-span-3">4</button>
+            <button onClick={() => handleKeypad("5")} className="keypad-btn col-span-3">5</button>
+            <button onClick={() => handleKeypad("6")} className="keypad-btn col-span-3">6</button>
+            <button onClick={() => handleKeypad("+")} className="keypad-btn-green col-span-3 text-lg font-bold" title="Agregar separador +">+</button>
+
+            <button onClick={() => handleKeypad("7")} className="keypad-btn col-span-3">7</button>
+            <button onClick={() => handleKeypad("8")} className="keypad-btn col-span-3">8</button>
+            <button onClick={() => handleKeypad("9")} className="keypad-btn col-span-3">9</button>
+            <button onClick={() => handleKeypad(".")} className="keypad-btn-green col-span-3 text-lg font-bold" title="Punto (4 cifras)">.</button>
+
+            {/* Navegación del cursor: los tres botones ocupan el mismo ancho que la fila de referencia. */}
+            <button onClick={() => handleKeypad("LEFT")} className="keypad-btn col-span-4" title="Mover cursor izquierda">◀</button>
+            <button onClick={() => handleKeypad("0")} className="keypad-btn col-span-4">0</button>
+            <button onClick={() => handleKeypad("RIGHT")} className="keypad-btn col-span-4" title="Mover cursor derecha">▶</button>
+
+            <button onClick={() => handleKeypad("DEL")} className="keypad-btn-red col-span-3 text-xs">DEL</button>
+            <button onClick={() => setShowQuickPlay(true)} className="keypad-btn-green col-span-3 flex items-center justify-center" title="Rápida"><Zap size={16} /></button>
+            <button onClick={openTicketPreview} className="keypad-btn-green col-span-3 flex items-center justify-center" title="Compartir"><Share2 size={16} /></button>
+            {/* OK: un toque agrega la jugada; doble toque abre el menú rápido. */}
             <button
               onClick={() => {
                 const now = Date.now();
@@ -1152,7 +1190,6 @@ export default function VenderScreen({ user }: VenderScreenProps) {
                   setShowQuickPlay(true);
                 } else {
                   lastOkTapRef.current = now;
-                  // Un solo toque: agregar jugada después de un pequeño delay para detectar doble toque
                   setTimeout(() => {
                     if (lastOkTapRef.current !== 0 && Date.now() - lastOkTapRef.current >= 300) {
                       lastOkTapRef.current = 0;
@@ -1161,7 +1198,7 @@ export default function VenderScreen({ user }: VenderScreenProps) {
                   }, 320);
                 }
               }}
-              className="keypad-btn-green font-bold text-sm"
+              className="keypad-btn-green col-span-3 font-bold text-sm"
               title="OK (doble toque = menú)"
             >
               OK
@@ -1215,12 +1252,23 @@ export default function VenderScreen({ user }: VenderScreenProps) {
               <div className="flex justify-between"><span className="text-gray-500">Loteria(s):</span><span className="font-medium text-right">{selectedLotteries.map((l) => l.name).join(", ")}</span></div>
               <div className="border-t border-gray-200 my-1.5 pt-1.5">
                 <p className="text-[10px] font-bold text-gray-500 uppercase mb-1">Jugadas ({plays.length})</p>
-                {plays.map((p, i) => (
-                  <div key={i} className="flex justify-between py-0.5">
-                    <span className="text-gray-700">{displayNumber(p.number)} <span className="text-gray-400">({p.type})</span> <span className="text-gray-400">- {p.lotteryName}</span></span>
-                    <span className="text-[var(--bv-primary-dark)] font-medium shrink-0 ml-2">${formatMoney(p.amount)}</span>
-                  </div>
-                ))}
+                {selectedLotteries.map((lottery) => {
+                  const lotteryPlays = plays.filter((play) => Number(play.lotteryId) === Number(lottery.id));
+                  if (lotteryPlays.length === 0) return null;
+                  return (
+                    <div key={lottery.id} className="mb-2 rounded-md border border-green-100 overflow-hidden">
+                      <div className="bg-green-50 px-2 py-1 text-[10px] font-extrabold uppercase text-green-800">{lottery.name}</div>
+                      <div className="px-2 py-1">
+                        {lotteryPlays.map((p, i) => (
+                          <div key={i} className="flex justify-between py-0.5">
+                            <span className="text-gray-700">{displayNumber(p.number)} <span className="text-gray-400">({p.type})</span></span>
+                            <span className="text-[var(--bv-primary-dark)] font-medium shrink-0 ml-2">${formatMoney(p.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
               <div className="flex justify-between border-t border-gray-200 pt-1.5 mt-1"><span className="text-gray-700 font-bold">Total:</span><span className="font-bold text-[var(--bv-primary-dark)] text-sm">${formatMoney(total)}</span></div>
             </div>

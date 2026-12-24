@@ -731,16 +731,28 @@ export function formatTicketShareText(opts: {
   time: string;
   terminal: string;
   lottery: string;
-  plays: { number: string; type: string; amount: string | number }[];
+  plays: { number: string; type: string; amount: string | number; lotteryName?: string; lotteryId?: number }[];
   total: string | number;
 }): string {
   const appName = opts.groupName || "BANCA VICTORIA";
-  const lines = (opts.plays || []).map((p) => {
-    const num = displayNumber(String(p.number));
-    const typ = String(p.type).toUpperCase();
-    const amt = formatMoney(p.amount);
-    return `${num}    ${typ}    $${amt}`;
-  });
+  const groups: Array<{ key: string; name: string; plays: typeof opts.plays }> = [];
+  for (const play of opts.plays || []) {
+    const name = play.lotteryName || opts.lottery || "Lotería";
+    const key = String(play.lotteryId ?? name);
+    let group = groups.find((item) => item.key === key);
+    if (!group) { group = { key, name, plays: [] }; groups.push(group); }
+    group.plays.push(play);
+  }
+  const lines = groups.flatMap((group) => [
+    `*${group.name.toUpperCase()}*`,
+    ...group.plays.map((p) => {
+      const num = displayNumber(String(p.number));
+      const typ = String(p.type).toUpperCase();
+      const amt = formatMoney(p.amount);
+      return `${num}    ${typ}    $${amt}`;
+    }),
+    ``,
+  ]);
   return [
     `*${appName}*`,
     `Gracias por jugar con nosotros!`,
@@ -750,11 +762,10 @@ export function formatTicketShareText(opts: {
     `Hora: ${opts.time}`,
     `Terminal: ${opts.terminal}`,
     `Grupo: ${appName}`,
-    `Loteria: ${opts.lottery}`,
+    `Loteria(s): ${opts.lottery}`,
     ``,
     `*JUGADAS*`,
     ...lines,
-    ``,
     `*TOTAL:* $${formatMoney(opts.total)}`,
   ].join("\n");
 }
