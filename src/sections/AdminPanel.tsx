@@ -1273,13 +1273,16 @@ function MonitoreoJugadasSection({ user }: { user: SessionUser }) {
   const [filterGroupId, setFilterGroupId] = useState("");
   const [filterUserId, setFilterUserId] = useState("");
   const [filterPlayType, setFilterPlayType] = useState("");
+  const [filterLotteryId, setFilterLotteryId] = useState("");
   const [searchJugada, setSearchJugada] = useState("");
 
   const isAdmin = user.role === "admin";
   const groupQuery = trpc.group.list.useQuery(undefined, { enabled: isAdmin });
   const userQuery = trpc.lotteryUser.list.useQuery();
+  const lotteryQuery = trpc.lottery.list.useQuery();
   const groups = groupQuery.data || [];
   const allUsers = (userQuery.data || []).filter((u: any) => u.role === "user");
+  const allLotteries = lotteryQuery.data || [];
 
   const scopedUsers = filterGroupId
     ? allUsers.filter((u: any) => String(u.groupId) === filterGroupId)
@@ -1291,6 +1294,7 @@ function MonitoreoJugadasSection({ user }: { user: SessionUser }) {
     groupId: filterGroupId ? Number(filterGroupId) : undefined,
     userId: filterUserId ? Number(filterUserId) : undefined,
     playType: filterPlayType || undefined,
+    lotteryId: filterLotteryId ? Number(filterLotteryId) : undefined,
   });
 
   const rows = (statsQuery.data?.rows || []).filter((r: any) => {
@@ -1309,7 +1313,7 @@ function MonitoreoJugadasSection({ user }: { user: SessionUser }) {
   return (
     <div className="px-4 py-4 space-y-3">
       <p className="text-xs text-gray-500">
-        Monitoreo de todas las jugadas vendidas (directo, palé, tres cifras, cuatro cifras y tripletas). Filtra por fecha, grupo o vendedor.
+        Monitoreo de todas las jugadas vendidas (directo, palé, tres cifras, cuatro cifras y tripletas). Filtra por fecha, grupo, vendedor o lotería.
       </p>
 
       <div className="grid grid-cols-2 gap-2">
@@ -1338,6 +1342,16 @@ function MonitoreoJugadasSection({ user }: { user: SessionUser }) {
         <select value={filterUserId} onChange={(e) => setFilterUserId(e.target.value)} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm">
           <option value="">Todos los vendedores</option>
           {scopedUsers.map((u: any) => <option key={u.id} value={u.id}>{u.name} ({u.bankNumber})</option>)}
+        </select>
+      </div>
+
+      <div>
+        <label className="text-[10px] font-medium text-gray-600 mb-1 block">Lotería</label>
+        <select value={filterLotteryId} onChange={(e) => setFilterLotteryId(e.target.value)} className="w-full px-3 py-2 border border-[var(--bv-primary-soft)] rounded-lg text-sm">
+          <option value="">Todas las loterías</option>
+          {allLotteries.map((lottery: any) => (
+            <option key={lottery.id} value={lottery.id}>{lottery.name}</option>
+          ))}
         </select>
       </div>
 

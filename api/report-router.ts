@@ -90,6 +90,7 @@ export const reportRouter = createRouter({
         from: z.string().optional(),
         to: z.string().optional(),
         playType: z.string().optional(),
+        lotteryId: z.number().optional(),
       }).optional()
     )
     .query(async ({ input, ctx }) => {
@@ -100,6 +101,7 @@ export const reportRouter = createRouter({
       const filterUserId = input?.userId;
       const filterGroupId = input?.groupId;
       const filterPlayType = input?.playType;
+      const filterLotteryId = input?.lotteryId;
 
       // Resolver usuarios en alcance
       let allowedUserIds: number[] | null = null; // null = todos (solo admin)
@@ -161,6 +163,9 @@ export const reportRouter = createRouter({
       const playConditions = [inArray(plays.ticketId, ticketIds)];
       if (filterPlayType) {
         playConditions.push(eq(plays.type, filterPlayType));
+      }
+      if (filterLotteryId) {
+        playConditions.push(eq(plays.lotteryId, filterLotteryId));
       }
 
       const playRows = await db
