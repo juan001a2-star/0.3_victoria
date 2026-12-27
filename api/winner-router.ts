@@ -76,8 +76,15 @@ export function calculatePlayPrize(
       break;
     }
     case "cuatrena": {
+      // 4 Cifras = segundo premio (2 cifras) + tercer premio (2 cifras).
+      // Se comparan como texto para conservar los ceros iniciales.
       const playDigits = play.number.replace(/[^0-9]/g, "");
-      if (playDigits.length === 4 && gameResults.pick4Number && playDigits === gameResults.pick4Number) {
+      const secondPrize = String(winningNumbers[1] ?? "").replace(/[^0-9]/g, "");
+      const thirdPrize = String(winningNumbers[2] ?? "").replace(/[^0-9]/g, "");
+      const expected = secondPrize.length === 2 && thirdPrize.length === 2
+        ? secondPrize + thirdPrize
+        : "";
+      if (playDigits.length === 4 && expected && playDigits === expected) {
         multiplier = Number(prizeConfig.fixedMultiplier);
         matched = true;
       }

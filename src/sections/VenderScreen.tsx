@@ -54,12 +54,10 @@ function getMinutesRemaining(lottery: Lottery): number | null {
   return diff > 0 ? diff : null;
 }
 
-// Capacidades confirmadas por tipo de juego para las loterías estatales de EE. UU.
-// No se habilitan 3/4 cifras en otras loterías por similitud de nombre: debe existir Pick-3/Pick-4.
-function lotterySupportsPickGame(lotteryName: string, game: "pick3" | "pick4"): boolean {
+// 3 Cifras solo se ofrece en loterías que tienen Pick-3.
+function lotterySupportsPick3(lotteryName: string): boolean {
   const name = lotteryName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const isSupportedState = /new york|new jersey|florida|georgia/.test(name);
-  return isSupportedState && (game === "pick3" || game === "pick4");
+  return /new york|new jersey|florida|georgia/.test(name);
 }
 
 function migrateLottery(lottery: any): Lottery {
@@ -92,6 +90,7 @@ export default function VenderScreen({ user }: VenderScreenProps) {
   const prizeListQuery = trpc.prize.list.useQuery();
   const groupListQuery = trpc.group.list.useQuery();
   const configQuery = trpc.config.get.useQuery({ key: "system" });
+  const playModePermissionsQuery = trpc.config.playModePermissions.useQuery();
   const limitsConfigQuery = trpc.config.get.useQuery({ key: "limits" });
   const playLimitsQuery = trpc.lottery.getLimits.useQuery();
 
@@ -135,13 +134,24 @@ export default function VenderScreen({ user }: VenderScreenProps) {
   const [amount, setAmount] = useState("");
   const [amountPinned, setAmountPinned] = useState(false);
   const [selectedLotteries, setSelectedLotteries] = useState<Lottery[]>([]);
-  const canSellPick3 = selectedLotteries.length > 0 && selectedLotteries.every((l) => lotterySupportsPickGame(l.name, "pick3"));
-  const canSellPick4 = selectedLotteries.length > 0 && selectedLotteries.every((l) => lotterySupportsPickGame(l.name, "pick4"));
+  const modePermissions: any = playModePermissionsQuery.data || {};
+  const globalModes = modePermissions.global || {};
+  const groupModes = modePermissions.groups?.[String(userQuery.data?.groupId ?? user.groupId ?? "")] || {};
+  const sellerModes = modePermissions.users?.[String(user.id)] || {};
+  const isModeEnabled = (mode: "terna" | "cuatrena" | "tripleta") =>
+    !playModePermissionsQuery.isLoading
+    && globalModes[mode] !== false && groupModes[mode] !== false && sellerModes[mode] !== false;
+  const canSellPick3 = selectedLotteries.length > 0
+    && selectedLotteries.every((l) => lotterySupportsPick3(l.name))
+    && isModeEnabled("terna");
+  const canSellPick4 = selectedLotteries.length > 0 && isModeEnabled("cuatrena");
+  const canSellTripleta = isModeEnabled("tripleta");
 
   useEffect(() => {
     if (selectedPlayMode === "terna" && !canSellPick3) setSelectedPlayMode("auto");
     if (selectedPlayMode === "cuatrena" && !canSellPick4) setSelectedPlayMode("auto");
-  }, [selectedPlayMode, canSellPick3, canSellPick4]);
+    if (selectedPlayMode === "tripleta" && !canSellTripleta) setSelectedPlayMode("auto");
+  }, [selectedPlayMode, canSellPick3, canSellPick4, canSellTripleta]);
   const [showLotteryModal, setShowLotteryModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editAmount, setEditAmount] = useState("");
@@ -372,12 +382,8 @@ export default function VenderScreen({ user }: VenderScreenProps) {
             const detectedType = selectedPlayMode === "auto"
               ? detectPlayType(partBase)
               : selectedPlayMode;
-            if (detectedType === "terna" && !lotterySupportsPickGame(lottery.name, "pick3")) {
+            if (detectedType === "terna" && !lotterySupportsPick3(lottery.name)) {
               showMsg(`${lottery.name}: este sorteo no tiene Pick-3; no se permite 3 Cifras`);
-              continue;
-            }
-            if (detectedType === "cuatrena" && !lotterySupportsPickGame(lottery.name, "pick4")) {
-              showMsg(`${lottery.name}: este sorteo no tiene Pick-4; no se permite 4 Cifras`);
               continue;
             }
             const expectedDigits: Record<string, number> = {
@@ -399,6 +405,18 @@ export default function VenderScreen({ user }: VenderScreenProps) {
           }
 
           for (const combo of combosToAdd) {
+            if (combo.type === "terna" && (!isModeEnabled("terna") || !lotterySupportsPick3(lottery.name))) {
+              showMsg(`${lottery.name}: 3 Cifras no está habilitada o no tiene Pick-3`);
+              continue;
+            }
+            if (combo.type === "cuatrena" && !isModeEnabled("cuatrena")) {
+              showMsg("4 Cifras no está habilitada para este vendedor");
+              continue;
+            }
+            if (combo.type === "tripleta" && !isModeEnabled("tripleta")) {
+              showMsg("Tripleta no está habilitada para este vendedor");
+              continue;
+            }
             const limitCheck = checkCombinedLimit(lottery.id, combo.type, combo.number, Number(amount), user.id, newPlays);
             if (!limitCheck.allowed) { showMsg(limitCheck.reason || "No permitido"); continue; }
 
@@ -1090,7 +1108,7 @@ export default function VenderScreen({ user }: VenderScreenProps) {
             ["pale", "Palé"],
             ...(canSellPick3 ? [["terna", "3 Cifras"] as const] : []),
             ...(canSellPick4 ? [["cuatrena", "4 Cifras"] as const] : []),
-            ["tripleta", "Tripleta"],
+            ...(canSellTripleta ? [["tripleta", "Tripleta"] as const] : []),
           ] as const).map(([value, label]) => (
             <button
               key={value}

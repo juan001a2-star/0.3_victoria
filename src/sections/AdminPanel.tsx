@@ -15,7 +15,7 @@ import {
   ChevronLeft, UserPlus, Pencil, Shield, Lock, Check, Smartphone, Search
 } from "lucide-react";
 
-type AdminSection = "menu" | "balance" | "sorteos" | "ventas" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
+type AdminSection = "menu" | "modalidades" | "balance" | "sorteos" | "ventas" | "loterias" | "grupos" | "usuarios" | "premios" | "ganadores" | "anular" | "reportes" | "limites" | "config" | "dispositivos" | "monitoreo";
 
 interface AdminPanelProps {
   user: SessionUser;
@@ -33,6 +33,7 @@ const MENU_ITEMS = [
   { id: "anular" as AdminSection, labelKey: "admin_menu_anular", descKey: "admin_menu_anular_desc", icon: Ban, roles: ["admin", "supervisor"] },
   { id: "reportes" as AdminSection, labelKey: "admin_menu_reportes", descKey: "admin_menu_reportes_desc", icon: BarChart3, roles: ["admin", "supervisor", "collector"] },
   { id: "monitoreo" as AdminSection, labelKey: "admin_menu_monitoreo", descKey: "admin_menu_monitoreo_desc", icon: Search, roles: ["admin", "supervisor"] },
+  { id: "modalidades" as AdminSection, labelKey: "admin_menu_modalidades", descKey: "admin_menu_modalidades_desc", icon: Shield, roles: ["admin"] },
   { id: "limites" as AdminSection, labelKey: "admin_menu_limites", descKey: "admin_menu_limites_desc", icon: Ban, roles: ["admin"] },
   { id: "config" as AdminSection, labelKey: "admin_menu_config", descKey: "admin_menu_config_desc", icon: Settings, roles: ["admin"] },
   { id: "dispositivos" as AdminSection, labelKey: "admin_menu_devices", descKey: "admin_menu_devices_desc", icon: Smartphone, roles: ["admin"] },
@@ -67,11 +68,115 @@ export default function AdminPanel({ user }: AdminPanelProps) {
           {section === "anular" && (canAccess("anular") ? <AnularSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "reportes" && (canAccess("reportes") ? <ReportesGrupoSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "monitoreo" && (canAccess("monitoreo") ? <MonitoreoJugadasSection user={user} /> : <AccessDenied lang={lang} />)}
+          {section === "modalidades" && (canAccess("modalidades") ? <PermisosModalidadesSection lang={lang} /> : <AccessDenied lang={lang} />)}
           {section === "limites" && (canAccess("limites") ? <LimitesSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "config" && (canAccess("config") ? <ConfigSection user={user} /> : <AccessDenied lang={lang} />)}
           {section === "dispositivos" && (canAccess("dispositivos") ? <DispositivosSection user={user} /> : <AccessDenied lang={lang} />)}
         </div>
       )}
+    </div>
+  );
+}
+
+function PermisosModalidadesSection({ lang }: { lang: any }) {
+  const utils = trpc.useUtils();
+  const [message, setMessage] = useState("");
+  const permissionsQuery = trpc.config.playModePermissions.useQuery();
+  const groupsQuery = trpc.group.list.useQuery();
+  const usersQuery = trpc.lotteryUser.list.useQuery();
+  const savePermissions = trpc.config.savePlayModePermissions.useMutation({
+    onSuccess: () => {
+      utils.config.playModePermissions.invalidate();
+      setMessage(scope === "global" ? t(lang, "cfg_modalities_saved_global") : scope === "group" ? t(lang, "cfg_modalities_saved_group") : t(lang, "cfg_modalities_saved_user"));
+    },
+  });
+  const [scope, setScope] = useState<"global" | "group" | "user">("global");
+  const [groupId, setGroupId] = useState("");
+  const [userId, setUserId] = useState("");
+  const permissions: any = permissionsQuery.data || {
+    global: { terna: true, cuatrena: true, tripleta: true }, groups: {}, users: {},
+  };
+  const groups = groupsQuery.data || [];
+  const users = (usersQuery.data || []).filter((u: any) => u.role === "user");
+  const scopeKey = scope === "group" ? groupId : userId;
+  const current = scope === "global"
+    ? (permissions.global || {})
+    : scope === "group"
+      ? (permissions.groups?.[scopeKey] || {})
+      : (permissions.users?.[scopeKey] || {});
+  const modes = [
+    { key: "terna", label: t(lang, "cfg_modalities_3"), note: "Solo loterías que tienen Pick-3." },
+    { key: "cuatrena", label: t(lang, "cfg_modalities_4"), note: "Disponible para cualquier lotería." },
+    { key: "tripleta", label: t(lang, "cfg_modalities_tripleta"), note: "Requiere los tres premios." },
+  ] as const;
+
+  const changeMode = (mode: "terna" | "cuatrena" | "tripleta", enabled: boolean) => {
+    const next: any = {
+      global: { terna: true, cuatrena: true, tripleta: true, ...(permissions.global || {}) },
+      groups: { ...(permissions.groups || {}) },
+      users: { ...(permissions.users || {}) },
+    };
+    if (scope === "global") next.global[mode] = enabled;
+    if (scope === "group" && groupId) {
+      next.groups[groupId] = { terna: true, cuatrena: true, tripleta: true, ...(next.groups[groupId] || {}), [mode]: enabled };
+    }
+    if (scope === "user" && userId) {
+      next.users[userId] = { terna: true, cuatrena: true, tripleta: true, ...(next.users[userId] || {}), [mode]: enabled };
+    }
+    savePermissions.mutate(next);
+  };
+
+  return (
+    <div className="px-4 py-4 space-y-4">
+      <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-blue-900">
+        {t(lang, "cfg_modalities_hint")}
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-1">{t(lang, "cfg_modalities_scope")}</label>
+        <select value={scope} onChange={(e) => setScope(e.target.value as any)} className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm">
+          <option value="global">{t(lang, "cfg_modalities_global")}</option>
+          <option value="group">{t(lang, "cfg_modalities_group")}</option>
+          <option value="user">{t(lang, "cfg_modalities_user")}</option>
+        </select>
+      </div>
+      {scope === "group" && (
+        <select value={groupId} onChange={(e) => setGroupId(e.target.value)} className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm">
+          <option value="">{t(lang, "cfg_modalities_select_group")}</option>
+          {groups.map((g: any) => <option key={g.id} value={String(g.id)}>{g.name}</option>)}
+        </select>
+      )}
+      {scope === "user" && (
+        <select value={userId} onChange={(e) => setUserId(e.target.value)} className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm">
+          <option value="">{t(lang, "cfg_modalities_select_user")}</option>
+          {users.map((u: any) => <option key={u.id} value={String(u.id)}>{u.name} ({u.bankNumber})</option>)}
+        </select>
+      )}
+      <div className="space-y-2">
+        {message && <p className="text-xs text-emerald-700 text-center">{message}</p>}
+      {modes.map((mode) => {
+          const selected = scope === "global" || Boolean(scopeKey);
+          const enabled = current[mode.key] !== false;
+          return (
+            <div key={mode.key} className="flex items-center justify-between gap-3 rounded-xl border border-gray-100 bg-white p-3">
+              <div>
+                <p className="text-sm font-bold text-gray-900">{mode.label}</p>
+                <p className="text-xs text-gray-500">{mode.note}</p>
+              </div>
+              <button
+                type="button"
+                disabled={!selected || permissionsQuery.isLoading || savePermissions.isPending}
+                onClick={() => changeMode(mode.key, !enabled)}
+                className={`min-w-24 rounded-lg px-3 py-2 text-xs font-bold text-white disabled:opacity-40 ${enabled ? "bg-emerald-600" : "bg-red-600"}`}
+              >
+                {enabled ? "Habilitada" : "Deshabilitada"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {savePermissions.isPending && <p className="text-xs text-gray-500 text-center">Guardando configuración...</p>}
+      {savePermissions.isError && <p className="text-xs text-red-600 text-center">No se pudo guardar: {savePermissions.error.message}</p>}
+      <p className="text-[11px] text-gray-500">En grupo o vendedor, un ajuste no modifica la configuración de los demás grupos o vendedores.</p>
     </div>
   );
 }

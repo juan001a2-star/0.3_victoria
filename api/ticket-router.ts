@@ -44,6 +44,14 @@ function isLotteryOpenNow(lottery: { name: string; schedule?: string | null; clo
   return currentMins >= openMins && currentMins < closeMins;
 }
 
+
+
+// Pick-3 is available only in the supported state lotteries.
+function lotteryHasPick3(name: string): boolean {
+  const normalized = (name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /new york|new jersey|florida|georgia/.test(normalized);
+}
+
 export const ticketRouter = createRouter({
   create: lotteryAuthedQuery
     .input(z.object({
@@ -82,6 +90,36 @@ export const ticketRouter = createRouter({
           const lottery = lotteryRows[0];
           if (!lottery || !lottery.active) throw new TRPCError({ code: "BAD_REQUEST", message: "Loteria no disponible." });
           if (!isLotteryOpenNow(lottery)) throw new TRPCError({ code: "BAD_REQUEST", message: `${lottery.name} ya cerro. No se puede vender.` });
+        }
+
+        // Mode permissions are cumulative: global AND group AND individual.
+        const permissionRow = (await tx.select().from(config).where(eq(config.key, "play_mode_permissions")))[0];
+        let modePermissions: any = { global: {}, groups: {}, users: {} };
+        if (permissionRow?.value) {
+          try { modePermissions = JSON.parse(permissionRow.value) || modePermissions; } catch { /* use safe defaults */ }
+        }
+        const modes = ["terna", "cuatrena", "tripleta"] as const;
+        const globalFlags = modePermissions.global || {};
+        const groupFlags = seller.groupId ? (modePermissions.groups || {})[String(seller.groupId)] || {} : {};
+        const userFlags = (modePermissions.users || {})[String(seller.id)] || {};
+        for (const play of input.playList) {
+          if ((modes as readonly string[]).includes(play.type)) {
+            const enabled = globalFlags[play.type] !== false
+              && groupFlags[play.type] !== false
+              && userFlags[play.type] !== false;
+            if (!enabled) {
+              const labels: Record<string, string> = { terna: "3 Cifras", cuatrena: "4 Cifras", tripleta: "Tripleta" };
+              throw new TRPCError({ code: "FORBIDDEN", message: `${labels[play.type]} no está habilitada para este vendedor.` });
+            }
+          }
+          if (play.type === "terna") {
+            const lottery = involvedLotteryIds.includes(play.lotteryId)
+              ? (await tx.select().from(lotteries).where(eq(lotteries.id, play.lotteryId)))[0]
+              : undefined;
+            if (!lottery || !lotteryHasPick3(lottery.name)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "3 Cifras solo está disponible en loterías con Pick-3." });
+            }
+          }
         }
 
         const currentCredit = Number(seller.credit);
