@@ -54,9 +54,9 @@ export const LOTTERY_ALIASES: Record<string, string[]> = {
   "La Suerte Tarde": ["la suerte tarde", "suerte tarde", "suerte noche"],
   "LoteDom Día": ["lotedom dia", "lotedom día", "lote dom dia"],
   "LoteDom Noche": ["lotedom noche", "lote dom noche"],
-  "Anguila 9:00 AM": ["anguila 9", "anguila 09", "anguilla 9"],
-  "Anguila 10:00 AM": ["anguila 10", "anguilla 10"],
-  "Anguila 13:00": ["anguila 13", "anguila 1:00", "anguilla 13"],
+  "Anguila 9:00 AM": ["anguila 9", "anguila 09", "anguilla 9", "anguilla 9am", "anguila 9am"],
+  "Anguila 10:00 AM": ["anguila 10", "anguilla 10", "anguilla 10am", "anguila 10am"],
+  "Anguila 13:00": ["anguila 13", "anguila 1:00", "anguilla 13", "anguilla 1pm", "anguila 1pm"],
   "Anguila 21:00": ["anguila 21", "anguila 9:00 pm", "anguilla 21"],
   "Haití 9:30 AM": ["haiti 9", "haití 9", "haiti 09"],
   "Haití 19:30": ["haiti 19", "haití 19", "haiti noche"],
@@ -83,26 +83,50 @@ function pad2(n: string): string {
   return digits.padStart(2, "0");
 }
 
-function matchSystemName(sourceLabel: string): string | null {
-  const n = normalize(sourceLabel);
-  if (!n) return null;
+function matchSystemName(sourceLabel: string, companyLabel = ""): string | null {
+  const cleanLabel = sourceLabel.replace(/\bbolet\b/gi, " ");
 
-  // Prioridad explícita: si el nombre contiene Gana Más, nunca clasificarlo
-  // como Nacional aunque también contenga la palabra "nacional".
-  if (/\b(gana mas|juega mas pega mas)\b/.test(n)) return "Gana Mas";
+  // Gana Más debe tener prioridad sobre Nacional: algunas fuentes muestran
+  // ambos nombres juntos y "nacional" no debe capturar Gana Más.
+  const matchInLabel = (label: string, allowSingleWordAliases: boolean): string | null => {
+    const normalizedLabel = normalize(label);
+    if (!normalizedLabel) return null;
 
-  // Coincidencia por frase completa, ordenando los alias más específicos primero.
-  // Se evita alias.includes(n), que hacía que nombres cortos coincidieran
-  // accidentalmente con sorteos diferentes.
-  const candidates = Object.entries(LOTTERY_ALIASES)
-    .flatMap(([systemName, aliases]) => aliases.map((alias) => ({ systemName, alias: normalize(alias) })))
-    .sort((a, b) => b.alias.length - a.alias.length);
+    if (/\bgana\s+mas\b/.test(normalizedLabel)) return "Gana Mas";
 
-  for (const candidate of candidates) {
-    if (!candidate.alias) continue;
-    const escaped = candidate.alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(^|\\s)${escaped}($|\\s)`).test(n)) return candidate.systemName;
+    const candidates = Object.entries(LOTTERY_ALIASES)
+      .flatMap(([systemName, aliases]) =>
+        aliases
+          .map((alias) => ({ systemName, alias: normalize(alias) }))
+          .filter(({ alias }) => {
+            if (!alias) return false;
+            // El nombre de la compañía puede ser genérico ("Nacional",
+            // "Real", etc.). En ese contexto solo aceptamos alias compuestos.
+            if (!allowSingleWordAliases && !alias.includes(" ")) return false;
+            return true;
+          })
+      )
+      .sort((a, b) => b.alias.length - a.alias.length);
+
+    for (const { systemName, alias } of candidates) {
+      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const pattern = new RegExp(`(^|\\s)${escaped}(?=\\s|$)`);
+      if (pattern.test(normalizedLabel)) return systemName;
+    }
+
+    return null;
+  };
+
+  // La fuente principal de identificación siempre es el nombre del sorteo.
+  const directMatch = matchInLabel(cleanLabel, true);
+  if (directMatch) return directMatch;
+
+  // La compañía solo complementa el nombre del sorteo; no puede asignar
+  // una lotería por un alias de una sola palabra.
+  if (companyLabel.trim()) {
+    return matchInLabel(`${cleanLabel} ${companyLabel}`, false);
   }
+
   return null;
 }
 
@@ -473,7 +497,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
           continue;
         }
 
-        const systemName = matchSystemName(label);
+        const systemName = matchSystemName(label, companyLabel);
         if (!systemName) {
           ignoredUnmapped++;
           // EnLotería publica sorteos adicionales de algunas compañías.
