@@ -30,6 +30,7 @@ export function calculatePlayPrize(
   const prizeConfig = prizeConfigs.find((p) => p.playType === play.type);
   if (!prizeConfig) return { prize: 0, detail: null };
 
+  const regularWinningNumbers = winningNumbers.map((number, index) => index === 0 && gameResults.pick3Number && String(number) === String(gameResults.pick3Number) ? String(number).slice(-2) : String(number));
   const playNums = play.number.split("+").map((n) => n.trim());
   let matched = false;
   let multiplier = 0;
@@ -37,7 +38,7 @@ export function calculatePlayPrize(
   switch (play.type) {
     case "directo": {
       const playNum = play.number;
-      if (playNum === winningNumbers[0]) { multiplier = Number(prizeConfig.firstPrizeMultiplier); matched = true; }
+      if (playNum === regularWinningNumbers[0]) { multiplier = Number(prizeConfig.firstPrizeMultiplier); matched = true; }
       else if (playNum === winningNumbers[1]) { multiplier = Number(prizeConfig.secondPrizeMultiplier); matched = true; }
       else if (playNum === winningNumbers[2]) { multiplier = Number(prizeConfig.thirdPrizeMultiplier); matched = true; }
       break;
@@ -45,9 +46,9 @@ export function calculatePlayPrize(
     case "pale": {
       if (playNums.length === 2) {
         const sorted = [...playNums].sort().join("+");
-        const w12 = [winningNumbers[0], winningNumbers[1]].sort().join("+");
-        const w13 = [winningNumbers[0], winningNumbers[2]].sort().join("+");
-        const w23 = [winningNumbers[1], winningNumbers[2]].sort().join("+");
+        const w12 = [regularWinningNumbers[0], regularWinningNumbers[1]].sort().join("+");
+        const w13 = [regularWinningNumbers[0], regularWinningNumbers[2]].sort().join("+");
+        const w23 = [regularWinningNumbers[1], regularWinningNumbers[2]].sort().join("+");
         if (sorted === w12) { multiplier = Number(prizeConfig.paleFirstSecondMultiplier); matched = true; }
         else if (sorted === w13) { multiplier = Number(prizeConfig.paleFirstThirdMultiplier); matched = true; }
         else if (sorted === w23) { multiplier = Number(prizeConfig.paleSecondThirdMultiplier); matched = true; }
@@ -63,7 +64,7 @@ export function calculatePlayPrize(
         : digits.length === 6
           ? [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6)].join("+")
           : "";
-      const expected = winningNumbers.slice(0, 3).join("+");
+      const expected = regularWinningNumbers.slice(0, 3).join("+");
       if (played && played === expected) { multiplier = Number(prizeConfig.fixedMultiplier); matched = true; }
       break;
     }

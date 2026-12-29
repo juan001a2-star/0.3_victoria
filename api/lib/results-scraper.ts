@@ -581,7 +581,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
   }
 
   // Combinar juegos separados de Pick-3 y Pick-4 del mismo sorteo y fecha:
-  // Pick-3 892 -> primer premio 92; Pick-4 4582 -> segundo 45 y tercero 82.
+  // Pick-3 892 -> primer premio 892; Pick-4 4582 -> segundo 45 y tercero 82.
   for (const game of pickGames.values()) {
     if (!game.pick3Number || !game.pick4Number) {
       errors.push(`${game.systemName}: falta Pick-3 o Pick-4 para completar los tres premios del ${game.date}`);
@@ -590,7 +590,7 @@ async function fetchEnLoteriaResults(dateIso: string): Promise<{ results: Scrape
     const result: ScrapedResult = {
       systemName: game.systemName,
       sourceName: game.sourceName,
-      firstPrize: game.pick3Number.slice(-2),
+      firstPrize: game.pick3Number,
       secondPrize: game.pick4Number.slice(0, 2),
       thirdPrize: game.pick4Number.slice(2, 4),
       pick3Number: game.pick3Number,
